@@ -76,7 +76,7 @@ const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles). From the start altitude the camera sees a cap of
 // the Moon about 75 degrees in radius, so the ring must reach that far.
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 6;
 
 // The quadtree splits a tile once the camera is within this many tile widths of it (ChPlanetQuadtree::

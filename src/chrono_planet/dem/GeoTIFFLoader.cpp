@@ -19,7 +19,6 @@ bool datasetSRS(GDALDataset* ds, OGRSpatialReference& srs) {
         }
         std::cerr << "[GeoTIFFLoader] WKT present but could not be parsed; falling back to GetSpatialRef().\n";
     }
-#if GDAL_VERSION_MAJOR >= 3
     if (const OGRSpatialReference* live = ds->GetSpatialRef()) {
         std::unique_ptr<OGRSpatialReference> copy(live->Clone());
         if (copy && copy->Validate() == OGRERR_NONE) {
@@ -27,7 +26,6 @@ bool datasetSRS(GDALDataset* ds, OGRSpatialReference& srs) {
             return true;
         }
     }
-#endif
     return false;
 }
 

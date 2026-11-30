@@ -4,7 +4,6 @@
 #include <cmath>
 
 #include "chrono_planet/ChPlanetSurface.h"
-#include "chrono_planet/core/BenchProfiler.h"
 #include "chrono_planet/core/Parallel.h"
 
 namespace chrono {
@@ -18,12 +17,12 @@ constexpr double kThinAspect = 0.70710678118654752;
 
 }  // namespace
 
-int CoordinateTraits<Spherical>::childCount(const Boundary& b) {
+int SphericalTraits::childCount(const Boundary& b) {
     const double widthOverHeight = b.halfWidthDeg * std::cos(util::deg2rad(b.centerLatDeg)) / b.halfHeightDeg;
     return widthOverHeight < kThinAspect ? 2 : 4;
 }
 
-std::array<Spherical::Boundary, 4> CoordinateTraits<Spherical>::getChildBounds(const Boundary& b) {
+std::array<Spherical::Boundary, 4> SphericalTraits::getChildBounds(const Boundary& b) {
     const double hw = b.halfWidthDeg * 0.5, hh = b.halfHeightDeg * 0.5;
     if (childCount(b) == 2) {
         return {{clampAtPoles({b.centerLonDeg, b.centerLatDeg + hh, b.halfWidthDeg, hh}),
@@ -35,7 +34,7 @@ std::array<Spherical::Boundary, 4> CoordinateTraits<Spherical>::getChildBounds(c
              clampAtPoles({wrapLongitude(b.centerLonDeg - hw), b.centerLatDeg - hh, hw, hh})}};
 }
 
-double CoordinateTraits<Spherical>::distanceToBounds(const Boundary& b, const util::Vec3& cameraM,
+double SphericalTraits::distanceToBounds(const Boundary& b, const util::Vec3& cameraM,
                                                      double minElev, double maxElev, double sphereRadiusM) {
     // Clamp lon/lat to the rectangle and radius to the elevation range, then take the chord.
     const util::LonLat cam = util::lonLatOf(cameraM.x, cameraM.y, cameraM.z);
@@ -47,7 +46,7 @@ double CoordinateTraits<Spherical>::distanceToBounds(const Boundary& b, const ut
     return util::length(cameraM - surf);
 }
 
-std::vector<double> CoordinateTraits<Spherical>::elevationGrid(const Boundary& b, int divisions, const ChPlanetSurface& surface,
+std::vector<double> SphericalTraits::elevationGrid(const Boundary& b, int divisions, const ChPlanetSurface& surface,
                                                                int zoomLevel, double reliefSpacingDeg,
                                                                std::vector<double>* staticHeights) {
     const int n = divisions + 1;
@@ -78,7 +77,7 @@ std::vector<double> CoordinateTraits<Spherical>::elevationGrid(const Boundary& b
     return heights;
 }
 
-std::vector<double> CoordinateTraits<Spherical>::cartesianGrid(const Boundary& b, int divisions, const ChPlanetSurface& surface,
+std::vector<double> SphericalTraits::cartesianGrid(const Boundary& b, int divisions, const ChPlanetSurface& surface,
                                                                int zoomLevel, double reliefSpacingDeg,
                                                                std::vector<double>* staticHeights) {
     const int n = divisions + 1;
@@ -105,7 +104,6 @@ std::vector<double> CoordinateTraits<Spherical>::cartesianGrid(const Boundary& b
     const bool par = util::parallelGrid(count);
     std::vector<double> outPos(count * 3);
     {
-        BENCH_SCOPE("grid_sphere");
 #pragma omp parallel for num_threads(util::parallelThreads()) schedule(static) if (par)
         for (int j = 0; j < n; ++j) {
             const double cp = cosLat[j], sp = sinLat[j];
@@ -121,12 +119,22 @@ std::vector<double> CoordinateTraits<Spherical>::cartesianGrid(const Boundary& b
     return outPos;
 }
 
-TileKey CoordinateTraits<Spherical>::computeTileIndices(const Position& pos, double tileSizeDegrees) {
-    return {static_cast<int>(std::floor(wrapLongitude(pos.lon) / tileSizeDegrees)),
-            static_cast<int>(std::floor((pos.lat + 90.0) / tileSizeDegrees))};
+int SphericalTraits::tilesAroundEquator(double tileSizeDegrees) {
+    return static_cast<int>(std::round(360.0 / tileSizeDegrees));
 }
 
-util::LonLat CoordinateTraits<Spherical>::tileCenterPosition(const TileKey& key, double tileSizeDegrees) {
+int SphericalTraits::tilesPoleToPole(double tileSizeDegrees) {
+    return static_cast<int>(std::round(180.0 / tileSizeDegrees));
+}
+
+TileKey SphericalTraits::computeTileIndices(const Position& pos, double tileSizeDegrees) {
+    const int nLon = tilesAroundEquator(tileSizeDegrees), nLat = tilesPoleToPole(tileSizeDegrees);
+    const int x = static_cast<int>(std::floor(wrapLongitude(pos.lon) / tileSizeDegrees));
+    const int y = static_cast<int>(std::floor((pos.lat + 90.0) / tileSizeDegrees));
+    return {(x % nLon + nLon) % nLon, std::clamp(y, 0, nLat - 1)};
+}
+
+util::LonLat SphericalTraits::tileCenterPosition(const TileKey& key, double tileSizeDegrees) {
     return {wrapLongitude((key.x + 0.5) * tileSizeDegrees), (key.y + 0.5) * tileSizeDegrees - 90.0};
 }
 

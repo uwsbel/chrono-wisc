@@ -132,18 +132,13 @@ int main(int argc, char* argv[]) {
         while (sys.GetChTime() < 2.0)
             sys.DoStepDynamics(step_size);
 
-        terrain.RequestRutStats();
-        // The summary is computed on a worker; poll briefly for it.
-        std::optional<PlanetSCMTerrain::RutStats> stats;
-        for (int i = 0; i < 1000 && !(stats = terrain.TakeRutStats()); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const PlanetSCMTerrain::RutStats stats = terrain.GetRutStats();
 
         std::cout << "SCM: wheel at z = " << wheel->GetPos().z() << " m, soil force " << terrain.GetContactForce(wheel)
                   << " N (weight " << wheel->GetMass() * gravity << " N), " << terrain.GetNumCachedNodes()
                   << " nodes sampled, " << terrain.GetNumRayCasts() << " ray casts last step" << std::endl;
-        if (stats)
-            std::cout << "SCM: " << stats->deformed << " deformed nodes, max depth " << stats->max_depth_m
-                      << " m, mean depth " << stats->mean_depth_m << " m" << std::endl;
+        std::cout << "SCM: " << stats.deformed << " deformed nodes, max depth " << stats.max_depth_m
+                  << " m, mean depth " << stats.mean_depth_m << " m" << std::endl;
     }
 
     return 0;

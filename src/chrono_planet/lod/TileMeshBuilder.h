@@ -40,11 +40,10 @@ struct TileHeightCache {
     std::vector<double> fine, parent;
 };
 
-// Builds one tile's Mesh from the planet surface. Instantiated for Spherical and Cartesian.
-template <typename CoordSystem>
+// Builds one tile's Mesh from the planet surface.
 class TileMeshBuilder {
 public:
-    using Boundary = typename CoordSystem::Boundary;
+    using Boundary = Spherical::Boundary;
 
     explicit TileMeshBuilder(const std::shared_ptr<const ChPlanetSurface>& surface)
         : surface_(surface) {}
@@ -54,7 +53,7 @@ public:
     // With a cache, its empty grids are filled and its filled ones reused.
     [[nodiscard]] Mesh build(const Boundary& bounds, int level, TileHeightCache* cache = nullptr) const;
 
-    // Skirt depth in meters at level. CH_PLANET_NOSKIRT=1 disables skirts.
+    // Skirt depth in meters at level.
     static double skirtDepthForLevel(int level);
 
 private:

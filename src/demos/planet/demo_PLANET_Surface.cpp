@@ -64,7 +64,7 @@ const int grid_n = 201;
 const double grid_step = 0.5;
 
 // Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 10;
 
 int main(int argc, char* argv[]) {
@@ -279,8 +279,8 @@ int main(int argc, char* argv[]) {
         ChPlanetQuadtree world(surface, view_range_tiles);
         // One update builds all terrain required at this camera position.
         const ChVector3d cam = surface->GetBody().ToCartesian(site_lon, site_lat, site.GetOriginElevation() + 2.0);
-        world.Update(cam, 0.0);
-        std::cout << "  " << world.GetTick() << " LOD ticks, " << world.GetNumRootTiles() << " root tiles, "
+        world.Update(cam);
+        std::cout << "  " << world.GetNumRootTiles() << " root tiles, "
                   << world.GetMeshes().size() << " leaf meshes resident\n";
         std::cout << "  camera on the tree: " << world.GetCameraLonLat().x() << " E, "
                   << world.GetCameraLonLat().y() << " N, " << world.GetCameraElevation()

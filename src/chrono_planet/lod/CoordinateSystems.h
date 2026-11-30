@@ -2,7 +2,6 @@
 #define CH_PLANET_COORDINATESYSTEMS_H
 
 #include "chrono_planet/ChApiPlanet.h"
-#include "chrono_planet/ChSiteFrame.h"
 
 namespace chrono {
 namespace planet {
@@ -20,18 +19,7 @@ struct CH_PLANET_API Spherical {
     };
 };
 
-// Local Cartesian coordinates in meters, sampling the planet through a site frame.
-struct CH_PLANET_API Cartesian {
-    struct Position { double x, y; };
-    struct Boundary {
-        double centerX, centerY, halfWidthM, halfHeightM;
-        ChSiteFrame site{1.0, 0.0, 0.0, 0.0};  // supply the surface's site before sampling
-    };
-};
-
-// Geometry operations for one coordinate system, specialized in that system's own header.
-template <typename CoordSystem>
-struct CoordinateTraits;
+class SphericalTraits;
 
 }  // namespace planet
 }  // namespace chrono

@@ -56,7 +56,7 @@ const double site_lat = 20.19;
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 10;
 
 // Flight plan, in site meters. Descent from start to hover, then a circle about the site.
@@ -67,8 +67,8 @@ const double circle_radius = 80.0;
 const double circle_altitude = 30.0;
 const double circle_period = 90.0;
 
-// Frame time; the LOD tick is ChPlanetQuadtree::kTickS, so this advances one tick per frame.
-const double frame_time = ChPlanetQuadtree::kTickS;
+// Frame time.
+const double frame_time = 1.0 / 60.0;
 
 // -----------------------------------------------------------------------------
 // Values the GUI panel shows
@@ -77,7 +77,6 @@ struct FlightStats {
     double lon = 0, lat = 0, altitude = 0, ground = 0;
     double distance_to_site = 0;
     int tiles = 0, roots = 0;
-    long long tick = 0;
     const char* phase = "";
 };
 
@@ -98,7 +97,6 @@ class FlightStatsVSG : public vsg3d::ChGuiComponentVSG {
             ImGui::EndTable();
         }
         if (ImGui::BeginTable("Quadtree", 2, ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingFixedFit)) {
-            Row("LOD tick", "%lld", m_stats.tick);
             Row("Root tiles", "%d", m_stats.roots);
             Row("Leaf meshes in scene", "%d", m_stats.tiles);
             ImGui::EndTable();
@@ -191,7 +189,7 @@ int main(int argc, char* argv[]) {
     vis->SetLightDirection(1.2, 0.3);
     vis->Initialize();
 
-    // The flight is paced to real time, one LOD tick per frame.
+    // The flight is paced to real time.
     ChRealtimeStepTimer realtime;
     int frame = 0;
     while (vis->Run()) {
@@ -204,7 +202,7 @@ int main(int argc, char* argv[]) {
         vis->Render();
         vis->EndScene();
 
-        // Advance the clock one LOD tick; the plugin steps the tree to it on the next frame.
+        // Advance the clock one frame; the plugin updates the tree on the next one.
         sys.SetChTime(t + frame_time);
         realtime.Spin(frame_time);
 
@@ -215,12 +213,11 @@ int main(int argc, char* argv[]) {
             stats.distance_to_site = ChVector2d(cam.x(), cam.y()).Length();
             stats.tiles = static_cast<int>(vis_planet->GetNumTiles());
             stats.roots = world->GetNumRootTiles();
-            stats.tick = world->GetTick();
             stats.phase = phase;
         }
         if (++frame % 300 == 0)
             std::cout << "t = " << t << " s (" << phase << "), height above ground "
-                      << stats.altitude - stats.ground << " m, tick " << stats.tick << ", root tiles " << stats.roots
+                      << stats.altitude - stats.ground << " m, root tiles " << stats.roots
                       << ", leaf meshes " << stats.tiles << std::endl;
     }
 

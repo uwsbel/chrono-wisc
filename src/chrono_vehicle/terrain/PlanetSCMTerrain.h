@@ -21,13 +21,9 @@
 #define PLANET_SCM_TERRAIN_H
 
 #include <array>
-#include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <optional>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -56,9 +52,6 @@ class CH_VEHICLE_API PlanetSCMHeightFunctor : public SCMTerrain::HeightFunctor {
 
     /// Undeformed height at a grid node (SCM callback; reentrant).
     virtual double GetInitHeight(const ChVector2i& loc, double delta) override;
-
-    /// Undeformed heights for many nodes at once, in the order given.
-    void GetInitHeights(const std::vector<ChVector2i>& locs, double delta, std::vector<double>& out) const;
 
     /// Number of nodes currently memoized.
     std::size_t GetNumCachedNodes() const;
@@ -147,13 +140,9 @@ class CH_VEHICLE_API PlanetSCMTerrain : public SCMTerrain {
     /// Magnitude of the soil force on a body, or zero if it is not in contact.
     double GetContactForce(const std::shared_ptr<ChBody>& body) const;
 
-    /// Ask for a deformation summary, computed on a worker thread.
-    /// A request that arrives while one is in flight is dropped.
-    void RequestRutStats();
-
-    /// Take the last completed summary, if any.
-    std::optional<RutStats> TakeRutStats();
-
+    /// Deformation summary over every node SCM has touched. It walks them all, so its cost grows with the
+    /// ground driven over: call it between steps, as often as the summary is shown.
+    RutStats GetRutStats() const;
 
     /// Number of undeformed heights memoized so far.
     std::size_t GetNumCachedNodes() const { return m_functor->GetNumCachedNodes(); }
@@ -177,24 +166,10 @@ class CH_VEHICLE_API PlanetSCMTerrain : public SCMTerrain {
     std::shared_ptr<PlanetSCMHeightFunctor> GetHeightFunctor() const { return m_functor; }
 
   private:
-    void StatsLoop();
-
     Params m_params;
     planet::ChSiteFrame m_site;
     std::shared_ptr<PlanetSCMHeightFunctor> m_functor;
     std::shared_ptr<planet::ChDeformationFilter> m_deformation;
-
-    std::atomic<bool> m_stop{false};
-
-    std::thread m_stats_thread;
-    std::mutex m_stats_mutex;
-    std::condition_variable m_stats_cv;
-    std::vector<SCMTerrain::NodeLevel> m_stats_job;
-    bool m_stats_in_flight = false;
-    RutStats m_stats_result;
-    bool m_stats_ready = false;
-
-
 };
 
 /// @} vehicle_terrain

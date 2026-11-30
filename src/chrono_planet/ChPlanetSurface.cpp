@@ -19,7 +19,6 @@
 #include "chrono/core/ChTypes.h"
 
 #include "chrono_planet/ChPlanetSurface.h"
-#include "chrono_planet/core/BenchProfiler.h"
 #include "chrono_planet/core/Parallel.h"
 #include "chrono_planet/core/SphereMath.h"
 
@@ -29,8 +28,7 @@ namespace planet {
 ChPlanetSurface::ChPlanetSurface(const ChPlanetBody& body, int zoom)
     : m_body(body),
       m_filters(chrono_types::make_shared<ChFilterChain>()),
-      m_zoom(zoom),
-      m_spacing(0) {}
+      m_zoom(zoom) {}
 
 ChPlanetSurface::~ChPlanetSurface() = default;
 
@@ -51,10 +49,6 @@ std::shared_ptr<ChGeoTiffStack> ChPlanetSurface::GetGeoTiffStack() const {
 
 void ChPlanetSurface::SetFilterChain(std::shared_ptr<ChFilterChain> chain) {
     m_filters = chain ? std::move(chain) : chrono_types::make_shared<ChFilterChain>();
-}
-
-double ChPlanetSurface::GetSampleSpacing() const {
-    return m_spacing > 0 ? m_spacing : GetSampleSpacingAtZoom(m_zoom);
 }
 
 double ChPlanetSurface::Fallback(double lon_deg, double lat_deg, int zoom) const {
@@ -97,7 +91,6 @@ void ChPlanetSurface::ApplyFilters(const std::vector<const ChSurfaceFilter*>& fi
     const int n = grid.n;
     const double startLon = util::wrapLongitude(grid.lon0);
     // Filters take a grid that does not cross the dateline; one that does is evaluated per sample.
-    BENCH_SCOPE("grid_filters");
     if (util::wrapLongitude(startLon + (n - 1) * grid.step_lon) >= startLon) {
         const ChGeoGrid wrapped{startLon, grid.lat0, grid.step_lon, grid.step_lat, n, grid.spacing};
         for (const ChSurfaceFilter* f : filters)
@@ -123,13 +116,10 @@ void ChPlanetSurface::SampleElevationGrid(const ChGeoGrid& grid, int zoom, std::
         throw std::invalid_argument("ChPlanetSurface::GetElevationGrid: n must be positive");
 
     // Elevation data on the grid as given, the fallback where it has none.
-    {
-        BENCH_SCOPE("grid_dem");
-        if (m_sampler)
-            m_sampler->GetHeightGrid(grid, zoom, out);
-        else
-            out.assign(static_cast<size_t>(n) * n, std::numeric_limits<double>::quiet_NaN());
-    }
+    if (m_sampler)
+        m_sampler->GetHeightGrid(grid, zoom, out);
+    else
+        out.assign(static_cast<size_t>(n) * n, std::numeric_limits<double>::quiet_NaN());
     const double startLon = util::wrapLongitude(grid.lon0);
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i) {
@@ -175,7 +165,6 @@ std::shared_ptr<ChPlanetSurface> ChPlanetSurface::CreateView(std::shared_ptr<ChS
     view->m_sampler = m_sampler;
     view->m_fallback = m_fallback;
     view->m_lod = m_lod;
-    view->m_spacing = m_spacing;
     view->m_filters = chrono_types::make_shared<ChFilterChain>();
     view->m_filters->AddFilter(m_filters);
     if (extra)

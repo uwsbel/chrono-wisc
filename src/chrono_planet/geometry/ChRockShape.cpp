@@ -1,4 +1,4 @@
-#include "chrono_planet/geometry/RockMeshes.h"
+#include "chrono_planet/geometry/ChRockShape.h"
 #include "chrono_planet/core/MathUtil.h"
 #include "chrono_planet/core/FieldHash.h"
 
@@ -54,8 +54,11 @@ struct Triangle {
     int a, b, c;
 };
 
-constexpr int kMaxSubdivision = RockMesh::kLods;
-constexpr int kSupportSubdivision = 2;
+// The drawn mesh is the finest level. The convex hull for contact and the points that give a rock's vertical extents
+// are coarser levels, which are prefixes of the same vertices.
+constexpr int kMaxSubdivision = 3;
+constexpr int kExtentSubdivision = 2;
+constexpr int kHullSubdivision = 1;
 
 struct IcosphereLevel {
     std::vector<Triangle> faces;
@@ -123,10 +126,10 @@ const Icosphere& icosphere() {
 // Blocks and slabs are most of the library: a field of rounded ones alone reads as pebbles, not as broken rock.
 enum class RockKind { Rounded, Block, Slab };
 RockKind kindOf(int seed) {
-    static constexpr RockKind kinds[RockMeshes::kCount] = {RockKind::Block, RockKind::Slab,  RockKind::Rounded, RockKind::Block,
+    static constexpr RockKind kinds[ChRockShape::kCount] = {RockKind::Block, RockKind::Slab,  RockKind::Rounded, RockKind::Block,
                                                            RockKind::Slab,  RockKind::Rounded, RockKind::Block, RockKind::Slab,
                                                            RockKind::Rounded, RockKind::Block, RockKind::Slab,  RockKind::Slab};
-    return kinds[((seed % RockMeshes::kCount) + RockMeshes::kCount) % RockMeshes::kCount];
+    return kinds[((seed % ChRockShape::kCount) + ChRockShape::kCount) % ChRockShape::kCount];
 }
 
 // Slicing planes per rounded rock, and the normal crease angle that keeps slice faces as hard edges.
@@ -253,14 +256,8 @@ Vec3 cornerNormal(const std::vector<Vec3>& faceNormals, const std::vector<int>& 
     return dot(normal, faceNormal) <= 0.0 ? faceNormal : normal;
 }
 
-void appendVertex(RockMesh& mesh, const Vec3& position, const Vec3& normal) {
-    mesh.indices.push_back(static_cast<std::uint32_t>(mesh.vertices.size() / RockMesh::kVertexStride));
-    mesh.vertices.insert(mesh.vertices.end(),
-                         {static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z),
-                          static_cast<float>(normal.x), static_cast<float>(normal.y), static_cast<float>(normal.z)});
-}
-
-RockMesh::Lod appendLod(const std::vector<Vec3>& positions, const IcosphereLevel& level, RockMesh& mesh) {
+// The mesh of one level, with a vertex per face corner so that slice edges stay hard.
+std::shared_ptr<ChTriangleMeshConnected> cornerMesh(const std::vector<Vec3>& positions, const IcosphereLevel& level) {
     std::vector<Triangle> faces = level.faces;
     const std::vector<Vec3> faceNormals = orientFacesAndComputeNormals(positions, faces);
     std::vector<std::vector<int>> adjacentFaces(static_cast<size_t>(level.vertexCount));
@@ -270,73 +267,66 @@ RockMesh::Lod appendLod(const std::vector<Vec3>& positions, const IcosphereLevel
         }
     }
     const double creaseCosine = std::cos(util::deg2rad(kCreaseDeg));
-    const auto firstIndex = static_cast<std::uint32_t>(mesh.indices.size());
+    auto mesh = chrono_types::make_shared<ChTriangleMeshConnected>();
+    auto& vertices = mesh->GetCoordsVertices();
+    auto& normals = mesh->GetCoordsNormals();
+    vertices.reserve(faces.size() * 3);
+    normals.reserve(faces.size() * 3);
     for (size_t i = 0; i < faces.size(); ++i) {
         for (int vertex : {faces[i].a, faces[i].b, faces[i].c}) {
             // Average only neighbors within the crease angle to preserve slice edges.
             const Vec3 normal = cornerNormal(faceNormals, adjacentFaces[vertex], faceNormals[i], creaseCosine);
-            appendVertex(mesh, positions[vertex], normal);
+            vertices.emplace_back(positions[vertex].x, positions[vertex].y, positions[vertex].z);
+            normals.emplace_back(normal.x, normal.y, normal.z);
         }
-    }
-    return {firstIndex, static_cast<std::uint32_t>(mesh.indices.size()) - firstIndex};
-}
-
-RockMesh buildRock(int seed) {
-    const Icosphere& sphere = icosphere();
-    const std::vector<Vec3> positions = displacedPositions(seed, sphere.directions);
-    RockMesh mesh;
-    size_t indexCount = 0;
-    for (int lod = 0; lod < RockMesh::kLods; ++lod) {
-        indexCount += sphere.levels[kMaxSubdivision - lod].faces.size() * 3;
-    }
-    mesh.indices.reserve(indexCount);
-    mesh.vertices.reserve(indexCount * RockMesh::kVertexStride);
-    // LOD 0 is finest. Each subsequent LOD drops one subdivision level.
-    for (int lod = 0; lod < RockMesh::kLods; ++lod) {
-        mesh.lod[lod] = appendLod(positions, sphere.levels[kMaxSubdivision - lod], mesh);
-    }
-
-    const int supportCount = sphere.levels[kSupportSubdivision].vertexCount;
-    mesh.support.reserve(static_cast<size_t>(supportCount) * 3);
-    for (int i = 0; i < supportCount; ++i) {
-        mesh.support.insert(mesh.support.end(),
-                            {static_cast<float>(positions[i].x), static_cast<float>(positions[i].y), static_cast<float>(positions[i].z)});
+        const int first = static_cast<int>(3 * i);
+        mesh->GetIndicesVertices().emplace_back(first, first + 1, first + 2);
+        mesh->GetIndicesNormals().emplace_back(first, first + 1, first + 2);
     }
     return mesh;
 }
 
-const std::array<RockMesh, RockMeshes::kCount>& library() {
-    // Built once per process, bit-identical everywhere.
-    static const std::array<RockMesh, RockMeshes::kCount> lib = []() {
-        std::array<RockMesh, RockMeshes::kCount> meshes;
-        for (int i = 0; i < RockMeshes::kCount; ++i) {
-            meshes[i] = buildRock(i);
-        }
-        return meshes;
-    }();
-    return lib;
+std::vector<ChVector3d> firstPoints(const std::vector<Vec3>& positions, int count) {
+    std::vector<ChVector3d> points;
+    points.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        points.emplace_back(positions[i].x, positions[i].y, positions[i].z);
+    }
+    return points;
 }
 
 }   // namespace
 
-const RockMesh& RockMeshes::get(std::uint16_t meshId) {
-    return library()[meshId % kCount];
+ChRockShape::ChRockShape(int seed) {
+    const Icosphere& sphere = icosphere();
+    const std::vector<Vec3> positions = displacedPositions(seed, sphere.directions);
+    m_mesh = cornerMesh(positions, sphere.levels[kMaxSubdivision]);
+    m_hull = firstPoints(positions, sphere.levels[kHullSubdivision].vertexCount);
+    m_extent_points = firstPoints(positions, sphere.levels[kExtentSubdivision].vertexCount);
 }
 
-RockMeshes::VerticalExtents RockMeshes::extentsZ(std::uint16_t meshId, const std::array<double, 4>& q) {
-    const RockMesh& mesh = get(meshId);
+const ChRockShape& ChRockShape::Get(int id) {
+    // Built once per process, bit-identical everywhere.
+    static const std::vector<ChRockShape> library = []() {
+        std::vector<ChRockShape> shapes;
+        shapes.reserve(kCount);
+        for (int i = 0; i < kCount; ++i) {
+            shapes.push_back(ChRockShape(i));
+        }
+        return shapes;
+    }();
+    return library[static_cast<size_t>(((id % kCount) + kCount) % kCount)];
+}
+
+void ChRockShape::GetVerticalExtents(const ChQuaterniond& rot, double& below, double& height) const {
     double lo = 1e30, hi = -1e30;
-    // Only the z row of the rotation matters.
-    const double x = q[0], y = q[1], z = q[2], w = q[3];
-    const double r20 = 2.0 * (x * z - w * y);
-    const double r21 = 2.0 * (y * z + w * x);
-    const double r22 = 1.0 - 2.0 * (x * x + y * y);
-    for (size_t i = 0; i + 2 < mesh.support.size(); i += 3) {
-        const double pz = r20 * mesh.support[i] + r21 * mesh.support[i + 1] + r22 * mesh.support[i + 2];
-        lo = std::min(lo, pz);
-        hi = std::max(hi, pz);
+    for (const ChVector3d& point : m_extent_points) {
+        const double z = rot.Rotate(point).z();
+        lo = std::min(lo, z);
+        hi = std::max(hi, z);
     }
-    return {-lo, hi - lo};
+    below = -lo;
+    height = hi - lo;
 }
 
 }  // namespace planet

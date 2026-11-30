@@ -19,10 +19,11 @@
 #ifndef CH_ROCK_LAYER_H
 #define CH_ROCK_LAYER_H
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
+
+#include "chrono/core/ChQuaternion.h"
 
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/procedural/ChCraterLayer.h"
@@ -43,7 +44,7 @@ struct CH_PLANET_API ChRockInstance {
     float yawRad = 0.f;                     ///< spin about the local up
     float tiltRad = 0.f, tiltAzRad = 0.f;   ///< lean off vertical, and its azimuth
     float buryFrac = 0.f;                   ///< fraction of the height below ground
-    std::uint16_t meshId = 0;               ///< shape index, taken modulo RockMeshes::kCount
+    std::uint16_t meshId = 0;               ///< shape index, for ChRockShape::Get
     std::uint8_t sizeClass = 0;             ///< 0 = finest class
 };
 
@@ -115,8 +116,8 @@ class CH_PLANET_API ChRockLayer : public ChReliefLayer {
                                       double max_lat,
                                       double min_radius) const;
 
-    /// Unit quaternion (x, y, z, w) of a rock's yaw and lean, in its local east-north-up frame.
-    static std::array<double, 4> GetOrientation(const ChRockInstance& rock);
+    /// A rock's yaw and lean, as a rotation in its local east-north-up frame.
+    static ChQuaterniond GetOrientation(const ChRockInstance& rock);
 
     /// Height of the rock mesh origin above the ground once buried, for a mesh whose lowest point is
     /// `bottom_extent` below its origin and whose height is `total_height` (both m, after orientation).

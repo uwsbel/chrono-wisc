@@ -14,9 +14,8 @@
 //
 // Demo helper: boulders from the surface's procedural rock layer, placed
 // as fixed rigid bodies in a site frame. Each rock is a pure function of its
-// longitude and latitude, so the bodies created here stand exactly where the
-// quadtree renderer draws them and sit on the plinth the ChPlanetSurface
-// already carries. Rocks are added as a tracked position moves; since the
+// longitude and latitude, so the bodies created here are the same on every run
+// and sit on the plinth the ChPlanetSurface already carries. Rocks are added as a tracked position moves; since the
 // bodies are fixed, nothing is ever removed.
 //
 // =============================================================================
@@ -34,7 +33,6 @@
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
 #include "chrono/assets/ChVisualSystem.h"
 #include "chrono/collision/ChCollisionShapeConvexHull.h"
-#include "chrono/geometry/ChTriangleMeshConnected.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChContactMaterial.h"
 #include "chrono/physics/ChSystem.h"
@@ -42,7 +40,7 @@
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
-#include "chrono_planet/geometry/RockMeshes.h"
+#include "chrono_planet/geometry/ChRockShape.h"
 
 /// Procedural boulders as fixed collision bodies around a moving position.
 class PlanetBoulderField {
@@ -118,19 +116,19 @@ class PlanetBoulderField {
     const std::vector<std::shared_ptr<chrono::ChBody>>& GetBodies() const { return m_bodies; }  ///< rock bodies
 
   private:
-    /// A fixed body carrying the rock's finest mesh for drawing and its coarsest mesh as a convex hull for contact.
+    /// A fixed body carrying the rock's shape, scaled to its size: the mesh for drawing and a convex hull for contact.
     std::shared_ptr<chrono::ChBody> MakeBoulder(const chrono::planet::ChRockInstance& rock) const {
-        const chrono::planet::RockMesh& mesh = chrono::planet::RockMeshes::get(rock.meshId);
+        const chrono::planet::ChRockShape& rock_shape = chrono::planet::ChRockShape::Get(rock.meshId);
         const double r = rock.radiusM;
 
-        // Orientation in the local ENU frame, which is the site frame. the rock layer returns (x, y, z, w).
-        const auto q = chrono::planet::ChRockLayer::GetOrientation(rock);
-        const chrono::ChQuaterniond rot(q[3], q[0], q[1], q[2]);
+        // Orientation in the local ENU frame, which is the site frame
+        const chrono::ChQuaterniond rot = chrono::planet::ChRockLayer::GetOrientation(rock);
 
         // Rest the rock on the surface (which includes its plinth) and bury it by its bury fraction.
-        const auto ext = chrono::planet::RockMeshes::extentsZ(rock.meshId, q);
+        double below, height;
+        rock_shape.GetVerticalExtents(rot, below, height);
         const double ground = m_surface->GetElevation(rock.lonDeg, rock.latDeg) - m_site.GetOriginElevation();
-        const double rise = chrono::planet::ChRockLayer::GetCenterRise(rock, ext.bottomExtent * r, ext.totalHeight * r);
+        const double rise = chrono::planet::ChRockLayer::GetCenterRise(rock, below * r, height * r);
         chrono::ChVector3d pos = m_site.ToLocal(rock.lonDeg, rock.latDeg, 0.0);
         pos.z() = ground + rise;
 
@@ -140,29 +138,10 @@ class PlanetBoulderField {
         body->SetRot(rot);
         body->SetFixed(true);
 
-        // Visual: the finest LOD, scaled to the rock's size.
-        auto trimesh = chrono_types::make_shared<chrono::ChTriangleMeshConnected>();
-        const size_t nv = mesh.vertices.size() / chrono::planet::RockMesh::kVertexStride;
-        auto& verts = trimesh->GetCoordsVertices();
-        auto& norms = trimesh->GetCoordsNormals();
-        verts.reserve(nv);
-        norms.reserve(nv);
-        for (size_t i = 0; i < nv; ++i) {
-            const float* v = &mesh.vertices[i * chrono::planet::RockMesh::kVertexStride];
-            verts.emplace_back(v[0] * r, v[1] * r, v[2] * r);
-            norms.emplace_back(v[3], v[4], v[5]);
-        }
-        const chrono::planet::RockMesh::Lod& fine = mesh.lod[0];
-        auto& faces = trimesh->GetIndicesVertices();
-        auto& face_normals = trimesh->GetIndicesNormals();
-        for (std::uint32_t t = fine.first; t + 2 < fine.first + fine.count; t += 3) {
-            const chrono::ChVector3i tri(static_cast<int>(mesh.indices[t]), static_cast<int>(mesh.indices[t + 1]),
-                                         static_cast<int>(mesh.indices[t + 2]));
-            faces.push_back(tri);
-            face_normals.push_back(tri);
-        }
+        // Visual: the shape's mesh, shared by all rocks of this shape
         auto shape = chrono_types::make_shared<chrono::ChVisualShapeTriangleMesh>();
-        shape->SetMesh(trimesh, false);
+        shape->SetMesh(rock_shape.GetMesh(), false);
+        shape->SetScale(chrono::ChVector3d(r));
         shape->SetMutable(false);
         if (m_visual_material)
             shape->AddMaterial(m_visual_material);
@@ -170,13 +149,10 @@ class PlanetBoulderField {
             shape->SetColor(m_color);
         body->AddVisualShape(shape);
 
-        // Collision: the convex hull of the coarsest LOD's vertices, plenty for a rounded boulder.
-        const chrono::planet::RockMesh::Lod& coarse = mesh.lod[chrono::planet::RockMesh::kLods - 1];
-        std::unordered_set<std::uint32_t> used;
-        std::vector<chrono::ChVector3d> hull;
-        for (std::uint32_t t = coarse.first; t < coarse.first + coarse.count; ++t)
-            if (used.insert(mesh.indices[t]).second)
-                hull.push_back(verts[mesh.indices[t]]);
+        // Collision: a convex hull, plenty for a boulder
+        std::vector<chrono::ChVector3d> hull = rock_shape.GetHullPoints();
+        for (auto& point : hull)
+            point *= r;
         auto coll = chrono_types::make_shared<chrono::ChCollisionShapeConvexHull>(m_material, hull);
         body->AddCollisionShape(coll);
         body->EnableCollision(true);

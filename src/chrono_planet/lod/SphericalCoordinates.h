@@ -20,8 +20,7 @@ namespace planet {
 class ChPlanetSurface;
 
 // Traits for the lon/lat sphere, covering tile bounds, relief sampling and cartesian grids.
-template <>
-class CoordinateTraits<Spherical> {
+class SphericalTraits {
 public:
     using Boundary = Spherical::Boundary;
     using Position = Spherical::Position;
@@ -68,7 +67,11 @@ public:
                                                            int zoomLevel, double reliefSpacingDeg = 0.0,
                                                            std::vector<double>* staticHeights = nullptr);
 
-    // Root tile grid indices (TileKey x, y) of the tile containing pos.
+    // Root tiles around the equator and from pole to pole. The tile size divides 180 degrees (ChLevelOfDetail).
+    [[nodiscard]] static int tilesAroundEquator(double tileSizeDegrees);
+    [[nodiscard]] static int tilesPoleToPole(double tileSizeDegrees);
+    // Root tile grid indices (TileKey x, y) of the tile containing pos: x in [0, tilesAroundEquator), counted east
+    // from the prime meridian, y in [0, tilesPoleToPole), counted north from the south pole.
     [[nodiscard]] static TileKey computeTileIndices(const Position& pos, double tileSizeDegrees);
     // (lon, lat) of a root tile's center, degrees.
     [[nodiscard]] static util::LonLat tileCenterPosition(const TileKey& key, double tileSizeDegrees);

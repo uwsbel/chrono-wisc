@@ -52,7 +52,7 @@ const double site_lat = 20.19;
 const int zoom = 15;
 
 // Quadtree root tile size (deg), ring half-width (tiles), and the range of terrain given to the sensors (m).
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 4;
 const double terrain_range = 3000.0;
 

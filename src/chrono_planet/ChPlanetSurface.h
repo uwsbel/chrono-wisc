@@ -31,7 +31,6 @@
 #include "chrono_planet/samplers/ChElevationSampler.h"
 #include "chrono_planet/dem/ChGeoTiffStack.h"
 #include "chrono_planet/filters/ChSurfaceFilter.h"
-#include "chrono_planet/procedural/ChReliefLayer.h"
 
 namespace chrono {
 namespace planet {
@@ -51,7 +50,7 @@ namespace planet {
 ///
 /// Everything is a pure function of longitude, latitude and level of detail, so a quadtree renderer
 /// (ChPlanetQuadtree) and a physics terrain (vehicle::PlanetTerrain, vehicle::PlanetSCMTerrain) built on
-/// the same surface agree exactly. Physics queries use a fixed zoom (SetZoom); at that zoom the surface
+/// the same surface agree exactly at the same zoom. Physics queries use a fixed zoom (SetZoom); at that zoom the surface
 /// resolves the same relief the renderer's mesh does, so wheels and pixels ride one surface.
 ///
 /// Configure the surface (samplers, fallback, filters, zoom) before sharing it; queries are thread-safe,
@@ -103,8 +102,6 @@ class CH_PLANET_API ChPlanetSurface {
     void SetFilterChain(std::shared_ptr<ChFilterChain> chain);
     /// Append a filter to the chain.
     void AddFilter(std::shared_ptr<ChSurfaceFilter> filter) { m_filters->AddFilter(std::move(filter)); }
-    /// Append a relief layer to the chain (same as AddFilter).
-    void AddLayer(std::shared_ptr<ChReliefLayer> layer) { m_filters->AddFilter(std::move(layer)); }
 
     /// A view of this surface with extra filters after its own: it shares this surface's samplers,
     /// fallback and level of detail, and its chain runs this surface's chain (live, so later edits
@@ -123,20 +120,14 @@ class CH_PLANET_API ChPlanetSurface {
     void SetZoom(int zoom) { m_zoom = zoom; }
     int GetZoom() const { return m_zoom; }
 
-    /// Set the relief filter spacing (degrees) for physics queries. Zero (the default) derives it from
-    /// the zoom, matching the vertex spacing of the renderer's mesh at that level.
-    void SetSampleSpacing(double spacing_deg) { m_spacing = spacing_deg; }
-    /// Relief filter spacing (degrees) of physics queries.
-    double GetSampleSpacing() const;
+    /// Relief filter spacing (degrees) of physics queries: the vertex spacing of the renderer's mesh at the
+    /// physics zoom.
+    double GetSampleSpacing() const { return GetSampleSpacingAtZoom(m_zoom); }
 
     /// Set the level-of-detail schedule: the root tile size, which fixes the relief spacing at each zoom.
-    /// Default: 16-degree root tiles. Must be set before a ChPlanetQuadtree is built on this surface.
+    /// Default: 15-degree root tiles. Must be set before a ChPlanetQuadtree is built on this surface.
     void SetLevelOfDetail(const ChLevelOfDetail& lod) { m_lod = lod; }
     const ChLevelOfDetail& GetLevelOfDetail() const { return m_lod; }
-
-    /// Shortcut for SetLevelOfDetail(ChLevelOfDetail(size_deg)).
-    void SetRootTileSize(double size_deg) { m_lod = ChLevelOfDetail(size_deg); }
-    double GetRootTileSize() const { return m_lod.GetRootTileSize(); }
 
     /// Relief spacing (degrees) at a zoom: the vertex spacing of a tile mesh at that zoom.
     double GetSampleSpacingAtZoom(int zoom) const { return m_lod.GetVertexSpacing(zoom); }
@@ -195,7 +186,6 @@ class CH_PLANET_API ChPlanetSurface {
     std::shared_ptr<ChFilterChain> m_filters;
     ChLevelOfDetail m_lod;
     int m_zoom;
-    double m_spacing;
 };
 
 /// @} planet_module

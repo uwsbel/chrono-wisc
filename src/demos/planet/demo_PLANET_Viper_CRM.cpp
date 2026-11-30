@@ -56,7 +56,6 @@
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
-#include "chrono_planet/visualization/ChMeshVisualizationVSG.h"
 #include "chrono_planet/visualization/ChPlanetVisualizationVSG.h"
 
 #include "chrono_vehicle/terrain/PlanetCRMWindow.h"
@@ -259,7 +258,6 @@ int main(int argc, char* argv[]) {
     soil.Initialize(chassis);
     std::cout << "CRM window: " << soil.GetTerrain().GetNumSPHParticles() << " particles" << std::endl;
 
-    std::shared_ptr<ChMeshVisualizationVSG> vis_loose;
     std::shared_ptr<vsg3d::ChVisualSystemVSG> vis;
     if (use_vis) {
         auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
@@ -267,13 +265,6 @@ int main(int argc, char* argv[]) {
         vis = chrono_types::make_shared<vsg3d::ChVisualSystemVSG>();
         vis->AttachSystem(&sys);
         vis->AttachPlugin(vis_planet);
-        // Soil thrown up or pushed aside by the wheels, as clods
-        auto clod = chrono_types::make_shared<ChVisualMaterial>();
-        clod->SetDiffuseColor(ChColor(0.33f, 0.32f, 0.30f));
-        clod->SetRoughness(0.95f);
-        clod->SetMetallic(0.0f);
-        vis_loose = chrono_types::make_shared<ChMeshVisualizationVSG>(clod);
-        vis->AttachPlugin(vis_loose);
         vis->SetWindowTitle("VIPER on CRM regolith at a lunar landing site");
         vis->SetWindowSize(1280, 800);
         vis->SetBackgroundColor(ChColor(0.01f, 0.01f, 0.02f));
@@ -316,8 +307,6 @@ int main(int argc, char* argv[]) {
         if (time >= next_publish) {
             const auto p0 = std::chrono::steady_clock::now();
             soil.Publish();
-            if (vis_loose)
-                vis_loose->SetMesh(soil.UpdateLooseSoil());
             publish_ms += 1e3 * std::chrono::duration<double>(std::chrono::steady_clock::now() - p0).count();
             ++publishes;
             if (vis) {
@@ -373,7 +362,7 @@ int main(int argc, char* argv[]) {
             std::cout << "t = " << sys.GetChTime() << " s (" << sys.GetChTime() / wall << "x real time), at (" << pos.x() << ", " << pos.y()
                       << "), speed " << chassis->GetPosDt().Length() << " m/s, bounce " << std::sqrt(bounce_now) * 100 << " cm/s, distance " << distance << " m, window moves " << soil.GetNumMoves()
                       << ", " << soil.GetTerrain().GetNumSPHParticles() << " particles, wheel sinkage " << sinkage * 100 << " cm, "
-                      << ruts->GetNumNodes() << " rut nodes, " << soil.GetNumLooseParticles() << " loose, publish " << publish_ms / std::max(publishes, 1) << " ms" << std::endl;
+                      << ruts->GetNumNodes() << " rut nodes, publish " << publish_ms / std::max(publishes, 1) << " ms" << std::endl;
         }
     }
     return 0;

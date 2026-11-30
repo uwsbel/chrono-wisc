@@ -7,17 +7,15 @@
 #include <functional>
 #include <memory>
 #include "chrono_planet/lod/CoordinateSystems.h"
+#include "chrono_planet/lod/TileMetadata.h"
 
 namespace chrono {
 namespace planet {
 
 // A node of the LOD tree that owns its four children. Callbacks let the owner attach and release per-node data.
-// Instantiated for TileMetadata with Spherical and Cartesian coordinates.
-template <typename T, typename CoordSystem>
 class QuadTree {
 public:
-    using Boundary = typename CoordSystem::Boundary;
-    using Traits = CoordinateTraits<CoordSystem>;
+    using Boundary = Spherical::Boundary;
     using Callback = std::function<void(QuadTree*)>;
 
     Callback onInit;      // node constructed (runs before its children exist)
@@ -38,11 +36,11 @@ public:
     int getLevel() const { return level_; }
     bool isDivided() const { return divided_; }
     // The per-node payload the owner keeps on this node.
-    const T* getType() const { return &data_; }
-    T* getType() { return &data_; }
+    const TileMetadata* getType() const { return &data_; }
+    TileMetadata* getType() { return &data_; }
 
-    // Borrowed child nodes in Traits::getChildBounds order, NE, NW, SW, SE. All null unless divided; the last two
-    // null where the node split in two (Traits::childCount).
+    // Borrowed child nodes in SphericalTraits::getChildBounds order, NE, NW, SW, SE. All null unless divided; the last two
+    // null where the node split in two (SphericalTraits::childCount).
     std::array<QuadTree*, 4> children() {
         return {children_[0].get(), children_[1].get(), children_[2].get(), children_[3].get()};
     }
@@ -57,7 +55,7 @@ public:
 
 private:
     Boundary boundary_;
-    T data_{};
+    TileMetadata data_{};
     int level_;
     QuadTree* parent_;   // borrowed, outlives this node
     bool divided_ = false;

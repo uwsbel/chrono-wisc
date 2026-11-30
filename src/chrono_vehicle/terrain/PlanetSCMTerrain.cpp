@@ -51,14 +51,6 @@ double PlanetSCMHeightFunctor::HeightOf(const ChVector2i& loc, double delta) con
     return h;
 }
 
-void PlanetSCMHeightFunctor::GetInitHeights(const std::vector<ChVector2i>& locs,
-                                            double delta,
-                                            std::vector<double>& out) const {
-    out.resize(locs.size());
-    for (std::size_t i = 0; i < locs.size(); ++i)
-        out[i] = HeightOf(locs[i], delta);
-}
-
 std::size_t PlanetSCMHeightFunctor::GetNumCachedNodes() const {
     std::size_t n = 0;
     for (const auto& shard : m_shards) {
@@ -79,16 +71,7 @@ PlanetSCMTerrain::PlanetSCMTerrain(ChSystem* system,
       m_site(site),
       m_functor(std::make_shared<PlanetSCMHeightFunctor>(std::move(surface), site)) {}
 
-PlanetSCMTerrain::~PlanetSCMTerrain() {
-    m_stop.store(true, std::memory_order_release);
-    // Notify under the mutex so the worker between its predicate test and wait cannot miss the wake.
-    {
-        std::lock_guard<std::mutex> lock(m_stats_mutex);
-        m_stats_cv.notify_all();
-    }
-    if (m_stats_thread.joinable())
-        m_stats_thread.join();
-}
+PlanetSCMTerrain::~PlanetSCMTerrain() {}
 
 void PlanetSCMTerrain::SetDeformationFilter(std::shared_ptr<planet::ChDeformationFilter> filter) {
     if (filter) {
@@ -147,9 +130,6 @@ void PlanetSCMTerrain::Initialize(const Params& params, const std::vector<Wheel>
     }
 
     SCMTerrain::Initialize(m_functor, m_params.delta);
-
-    // The statistics worker starts only once the grid exists.
-    m_stats_thread = std::thread([this] { StatsLoop(); });
 }
 
 void PlanetSCMTerrain::SetSoil(const Params& params) {
@@ -175,85 +155,23 @@ double PlanetSCMTerrain::GetContactForce(const std::shared_ptr<ChBody>& body) co
     return force.Length();
 }
 
-// -----------------------------------------------------------------------------
-// Rut statistics. The walk grows with the ground driven over, so only the snapshot happens on the
-// simulation thread (Chrono's node map is read between steps); the arithmetic runs on the worker.
-// -----------------------------------------------------------------------------
-
-void PlanetSCMTerrain::RequestRutStats() {
-    {
-        std::lock_guard<std::mutex> lock(m_stats_mutex);
-        if (m_stats_in_flight)
-            return;
-        m_stats_in_flight = true;
+PlanetSCMTerrain::RutStats PlanetSCMTerrain::GetRutStats() const {
+    const auto nodes = GetModifiedNodes(true);
+    RutStats st;
+    st.nodes = nodes.size();
+    st.area_m2 = static_cast<double>(st.nodes) * m_params.delta * m_params.delta;
+    double sum = 0.0;
+    for (const auto& [loc, level] : nodes) {
+        const double d = m_functor->GetInitHeight(loc, m_params.delta) - level;  // undeformed minus current level
+        if (d <= 0.0)
+            continue;  // untouched ground, or a bulldozed rim
+        sum += d;
+        ++st.deformed;
+        if (d > st.max_depth_m)
+            st.max_depth_m = d;
     }
-
-    auto nodes = GetModifiedNodes(true);
-
-    std::lock_guard<std::mutex> lock(m_stats_mutex);
-    if (nodes.empty()) {
-        // An empty job would never wake the worker and would leave the in-flight flag stuck.
-        m_stats_result = RutStats{};
-        m_stats_ready = true;
-        m_stats_in_flight = false;
-        return;
-    }
-    m_stats_job = std::move(nodes);
-    m_stats_cv.notify_one();
-}
-
-std::optional<PlanetSCMTerrain::RutStats> PlanetSCMTerrain::TakeRutStats() {
-    std::lock_guard<std::mutex> lock(m_stats_mutex);
-    if (!m_stats_ready)
-        return std::nullopt;
-    m_stats_ready = false;
-    return m_stats_result;
-}
-
-void PlanetSCMTerrain::StatsLoop() {
-    std::vector<SCMTerrain::NodeLevel> job;
-    std::vector<ChVector2i> locs;
-    std::vector<double> init;
-    const double delta = m_params.delta;
-
-    while (true) {
-        {
-            std::unique_lock<std::mutex> lock(m_stats_mutex);
-            m_stats_cv.wait(lock, [this] { return !m_stats_job.empty() || m_stop.load(std::memory_order_acquire); });
-            if (m_stop.load(std::memory_order_acquire))
-                return;
-            job.swap(m_stats_job);
-            m_stats_job.clear();
-        }
-
-        RutStats st;
-        st.nodes = job.size();
-        st.area_m2 = static_cast<double>(st.nodes) * delta * delta;
-
-        locs.clear();
-        locs.reserve(job.size());
-        for (const auto& nl : job)
-            locs.push_back(nl.first);
-        m_functor->GetInitHeights(locs, delta, init);
-
-        double sum = 0.0;
-        for (std::size_t v = 0; v < job.size(); ++v) {
-            const double d = init[v] - job[v].second;  // undeformed minus current level
-            if (d <= 0.0)
-                continue;  // untouched ground, or a bulldozed rim
-            sum += d;
-            ++st.deformed;
-            if (d > st.max_depth_m)
-                st.max_depth_m = d;
-        }
-        st.mean_depth_m = st.deformed ? sum / st.deformed : 0.0;
-        job.clear();
-
-        std::lock_guard<std::mutex> lock(m_stats_mutex);
-        m_stats_result = st;
-        m_stats_ready = true;
-        m_stats_in_flight = false;
-    }
+    st.mean_depth_m = st.deformed ? sum / st.deformed : 0.0;
+    return st;
 }
 
 }  // end namespace vehicle

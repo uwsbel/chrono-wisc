@@ -1,14 +1,12 @@
 #include "chrono_planet/lod/Quadtree.h"
 
 #include "chrono_planet/lod/SphericalCoordinates.h"
-#include "chrono_planet/lod/CartesianCoordinates.h"
 #include "chrono_planet/lod/TileMetadata.h"
 
 namespace chrono {
 namespace planet {
 
-template <typename T, typename CoordSystem>
-QuadTree<T, CoordSystem>::QuadTree(Boundary boundary, int level, QuadTree* parent)
+QuadTree::QuadTree(Boundary boundary, int level, QuadTree* parent)
     : boundary_(boundary), level_(level), parent_(parent) {
     if (parent) {
         onInit = parent->onInit;
@@ -21,20 +19,18 @@ QuadTree<T, CoordSystem>::QuadTree(Boundary boundary, int level, QuadTree* paren
     }
 }
 
-template <typename T, typename CoordSystem>
-QuadTree<T, CoordSystem>::~QuadTree() {
+QuadTree::~QuadTree() {
     if (onDestroy) {
         onDestroy(this);
     }
 }
 
-template <typename T, typename CoordSystem>
-void QuadTree<T, CoordSystem>::subdivide() {
+void QuadTree::subdivide() {
     if (divided_) {
         return;
     }
-    const auto bounds = Traits::getChildBounds(boundary_);
-    const int count = Traits::childCount(boundary_);
+    const auto bounds = SphericalTraits::getChildBounds(boundary_);
+    const int count = SphericalTraits::childCount(boundary_);
     for (int k = 0; k < count; ++k) {
         children_[k] = std::make_unique<QuadTree>(bounds[k], level_ + 1, this);
     }
@@ -44,8 +40,7 @@ void QuadTree<T, CoordSystem>::subdivide() {
     }
 }
 
-template <typename T, typename CoordSystem>
-void QuadTree<T, CoordSystem>::merge() {
+void QuadTree::merge() {
     if (!divided_) {
         return;
     }
@@ -57,10 +52,6 @@ void QuadTree<T, CoordSystem>::merge() {
     }
     divided_ = false;
 }
-
-template class QuadTree<TileMetadata, Spherical>;
-
-template class QuadTree<TileMetadata, Cartesian>;
 
 }  // namespace planet
 }  // namespace chrono

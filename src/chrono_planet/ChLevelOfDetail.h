@@ -36,8 +36,9 @@ class CH_PLANET_API ChLevelOfDetail {
   public:
     static constexpr int kMaxDivisions = 64;  ///< cells per tile side, cap
 
-    /// Schedule with root tiles of the given side (degrees, in (0, 180]). Throws std::invalid_argument.
-    explicit ChLevelOfDetail(double root_tile_deg = 16.0);
+    /// Schedule with root tiles of the given side (degrees, in (0, 180], dividing 180 so that the tiles
+    /// cover the body). Throws std::invalid_argument.
+    explicit ChLevelOfDetail(double root_tile_deg = 15.0);
 
     double GetRootTileSize() const { return m_root_tile_deg; }  ///< root tile side (degrees)
 

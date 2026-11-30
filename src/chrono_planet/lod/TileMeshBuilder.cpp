@@ -3,16 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 
-#include "chrono_planet/core/BenchProfiler.h"
 #include "chrono_planet/core/MathUtil.h"
 #include "chrono_planet/core/Parallel.h"
 #include "chrono_planet/ChLevelOfDetail.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/core/SphereMath.h"
 #include "chrono_planet/lod/SphericalCoordinates.h"
-#include "chrono_planet/lod/CartesianCoordinates.h"
 
 namespace chrono {
 namespace planet {
@@ -83,9 +80,7 @@ const std::vector<unsigned int>& ChTileMesh::GetIndices(int level) {
     return MeshTopology::indices(level);
 }
 
-template <typename C>
-Mesh TileMeshBuilder<C>::build(const Boundary& bounds, int level, TileHeightCache* cache) const {
-    BENCH_SCOPE("generate");
+Mesh TileMeshBuilder::build(const Boundary& bounds, int level, TileHeightCache* cache) const {
     const int divisions = MeshTopology::divisions(level);
     const auto fine = sampleFineGrid(bounds, level, divisions, *surface_, cache ? &cache->fine : nullptr);
     const auto parent = sampleParentLattice(bounds, level, divisions, *surface_, cache ? &cache->parent : nullptr);
@@ -99,31 +94,24 @@ Mesh TileMeshBuilder<C>::build(const Boundary& bounds, int level, TileHeightCach
     mesh.minElevation = geometry.minElevationM;
     mesh.maxElevation = geometry.maxElevationM;
     mesh.radius = boundingRadiusM(fine.positionsM, geometry.centerM, skirtDepthM);
-    CoordinateTraits<C>::textureBounds(bounds, mesh.uvMin, mesh.uvSize);
+    SphericalTraits::textureBounds(bounds, mesh.uvMin, mesh.uvSize);
     mesh.vertexData = packVertices(fine, parent, geometry.centerM, skirtDepthM);
     return mesh;
 }
 
-template <typename C>
-double TileMeshBuilder<C>::skirtDepthForLevel(int level) {
+double TileMeshBuilder::skirtDepthForLevel(int level) {
     // Walls stay deeper than the sag a coarser neighbor's T-junctions open.
     static constexpr double depthByLevel[] = {2000.0, 1000.0, 500.0, 250.0, 150.0, 80.0, 70.0, 50.0, 30.0, 20.0};
     constexpr int count = sizeof(depthByLevel) / sizeof(depthByLevel[0]);
-    static const bool noSkirt = std::getenv("CH_PLANET_NOSKIRT") != nullptr;
-    if (noSkirt) {
-        return 0.0;
-    }
     return depthByLevel[std::clamp(level, 0, count - 1)];
 }
 
-template <typename C>
-typename TileMeshBuilder<C>::FineGrid TileMeshBuilder<C>::sampleFineGrid(
+TileMeshBuilder::FineGrid TileMeshBuilder::sampleFineGrid(
     const Boundary& bounds, int level, int divisions, const ChPlanetSurface& surface, std::vector<double>* cache) {
     FineGrid grid;
     grid.side = divisions + 1;
     {
-        BENCH_SCOPE("grid");
-        grid.positionsM = CoordinateTraits<C>::cartesianGrid(bounds, divisions, surface, level, 0.0, cache);
+        grid.positionsM = SphericalTraits::cartesianGrid(bounds, divisions, surface, level, 0.0, cache);
         grid.uv.resize(static_cast<size_t>(grid.side) * grid.side * 2);
         for (int row = 0; row < grid.side; ++row) {
             for (int column = 0; column < grid.side; ++column) {
@@ -134,17 +122,14 @@ typename TileMeshBuilder<C>::FineGrid TileMeshBuilder<C>::sampleFineGrid(
         }
     }
     {
-        BENCH_SCOPE("slopes");
         grid.slopes = slopesFor(grid.positionsM, grid.side);
     }
     return grid;
 }
 
 // The parent's lattice, one ring of cells wider than this tile, so every fine vertex has a parent cell.
-template <typename C>
-std::optional<typename TileMeshBuilder<C>::ParentLattice> TileMeshBuilder<C>::sampleParentLattice(
+std::optional<TileMeshBuilder::ParentLattice> TileMeshBuilder::sampleParentLattice(
     const Boundary& bounds, int level, int divisions, const ChPlanetSurface& surface, std::vector<double>* cache) {
-    BENCH_SCOPE("lattice");
     const int parentDivisions = level > 0 ? MeshTopology::divisions(level - 1) / 2 : 0;   // parent cells across this tile
     if (parentDivisions < 1) {
         return std::nullopt;
@@ -152,35 +137,32 @@ std::optional<typename TileMeshBuilder<C>::ParentLattice> TileMeshBuilder<C>::sa
     ParentLattice parent;
     parent.divisions = parentDivisions;
     parent.fineCellsPerCell = divisions / parentDivisions;   // fine cells per parent cell
-    const Boundary ring = CoordinateTraits<C>::expanded(bounds, 1.0 + 2.0 / parent.divisions);
+    const Boundary ring = SphericalTraits::expanded(bounds, 1.0 + 2.0 / parent.divisions);
     parent.side = parent.divisions + 3;   // coarse grid side incl. ring
-    parent.positionsM = CoordinateTraits<C>::cartesianGrid(ring, parent.divisions + 2, surface, level - 1, 0.0, cache);
+    parent.positionsM = SphericalTraits::cartesianGrid(ring, parent.divisions + 2, surface, level - 1, 0.0, cache);
     parent.slopes = slopesFor(parent.positionsM, parent.side);
     return parent;
 }
 
-template <typename C>
-typename TileMeshBuilder<C>::GeometrySummary TileMeshBuilder<C>::summarizeGeometry(const std::vector<double>& positionsM, double sphereRadiusM) {
+TileMeshBuilder::GeometrySummary TileMeshBuilder::summarizeGeometry(const std::vector<double>& positionsM, double sphereRadiusM) {
     const size_t gridCount = positionsM.size() / 3;
     double cx = 0, cy = 0, cz = 0, maxElev = -1e30, minElev = 1e30;
     for (size_t v = 0; v < gridCount; ++v) {
         cx += positionsM[v * 3];
         cy += positionsM[v * 3 + 1];
         cz += positionsM[v * 3 + 2];
-        const double e = CoordinateTraits<C>::elevationOf(positionsM[v * 3], positionsM[v * 3 + 1], positionsM[v * 3 + 2], sphereRadiusM);
+        const double e = SphericalTraits::elevationOf(positionsM[v * 3], positionsM[v * 3 + 1], positionsM[v * 3 + 2], sphereRadiusM);
         maxElev = std::max(maxElev, e);
         minElev = std::min(minElev, e);
     }
     return {{cx / double(gridCount), cy / double(gridCount), cz / double(gridCount)}, minElev, maxElev};
 }
 
-template <typename C>
-std::vector<float> TileMeshBuilder<C>::packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
+std::vector<float> TileMeshBuilder::packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
                                                     const Vec3& centerM, double skirtDepthM) {
     const size_t gridCount = static_cast<size_t>(fine.side) * fine.side;
     std::vector<float> vertices((gridCount + 4 * fine.side) * Mesh::kFloatsPerVertex);
     {
-        BENCH_SCOPE("vertices");
         for (int j = 0; j < fine.side; ++j) {
             for (int i = 0; i < fine.side; ++i) {
                 const size_t v = static_cast<size_t>(j) * fine.side + i;
@@ -190,13 +172,12 @@ std::vector<float> TileMeshBuilder<C>::packVertices(const FineGrid& fine, const 
         }
     }
     {
-        BENCH_SCOPE("skirts");
         size_t dst = gridCount;
         const int n = fine.side;
         auto skirt = [&](auto&& gridIndexAt) {
             for (int k = 0; k < n; ++k) {
                 const size_t src = gridIndexAt(k);
-                const Vec3 skirtPositionM = (CoordinateTraits<C>::skirtVertex(Vec3::from(&fine.positionsM[src * 3]), skirtDepthM) - centerM);
+                const Vec3 skirtPositionM = (SphericalTraits::skirtVertex(Vec3::from(&fine.positionsM[src * 3]), skirtDepthM) - centerM);
                 const Slope2 slope{fine.slopes[src * 2], fine.slopes[src * 2 + 1]};
                 writeVertex(vertices, dst++, {skirtPositionM, slope, {fine.uv[src * 2], fine.uv[src * 2 + 1]}, skirtPositionM, slope});
             }
@@ -209,8 +190,7 @@ std::vector<float> TileMeshBuilder<C>::packVertices(const FineGrid& fine, const 
     return vertices;
 }
 
-template <typename C>
-double TileMeshBuilder<C>::boundingRadiusM(const std::vector<double>& positionsM, const Vec3& centerM, double skirtDepthM) {
+double TileMeshBuilder::boundingRadiusM(const std::vector<double>& positionsM, const Vec3& centerM, double skirtDepthM) {
     double radiusSquaredM2 = 0.0;
     for (size_t vertex = 0; vertex < positionsM.size() / 3; ++vertex) {
         const double dx = positionsM[vertex * 3] - centerM.x;
@@ -222,8 +202,7 @@ double TileMeshBuilder<C>::boundingRadiusM(const std::vector<double>& positionsM
 }
 
 // Area-weighted face normals accumulated on a (side x side) grid.
-template <typename C>
-std::vector<double> TileMeshBuilder<C>::smoothNormals(const std::vector<double>& positionsM, int side) {
+std::vector<double> TileMeshBuilder::smoothNormals(const std::vector<double>& positionsM, int side) {
     std::vector<double> out;
     out.assign(static_cast<size_t>(side) * side * 3, 0.0);
     for (int j = 0; j + 1 < side; ++j) {
@@ -247,16 +226,14 @@ std::vector<double> TileMeshBuilder<C>::smoothNormals(const std::vector<double>&
 }
 
 // A normal expressed as east/north rise over its own up component.
-template <typename C>
-typename TileMeshBuilder<C>::Slope2 TileMeshBuilder<C>::slopeAt(const Vec3& positionM, const Vec3& normal) {
-    const EnuFrame frame = CoordinateTraits<C>::frameAt(positionM);
+TileMeshBuilder::Slope2 TileMeshBuilder::slopeAt(const Vec3& positionM, const Vec3& normal) {
+    const EnuFrame frame = SphericalTraits::frameAt(positionM);
     const double upComponent = std::max(dot(normal, frame.up), 0.05);
     return {dot(normal, frame.east) / upComponent, dot(normal, frame.north) / upComponent};
 }
 
 // Per-vertex slope of the smoothed grid normal.
-template <typename C>
-std::vector<double> TileMeshBuilder<C>::slopesFor(const std::vector<double>& positionsM, int side) {
+std::vector<double> TileMeshBuilder::slopesFor(const std::vector<double>& positionsM, int side) {
     std::vector<double> outSlope2;
     const auto normals = smoothNormals(positionsM, side);
     const size_t count = static_cast<size_t>(side) * side;
@@ -269,8 +246,7 @@ std::vector<double> TileMeshBuilder<C>::slopesFor(const std::vector<double>& pos
     return outSlope2;
 }
 
-template <typename C>
-Vec3 TileMeshBuilder<C>::parentPositionAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column) {
+Vec3 TileMeshBuilder::parentPositionAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column) {
     if (!parent) {
         return Vec3::from(&fine.positionsM[(static_cast<size_t>(row) * fine.side + column) * 3]);
     }
@@ -279,8 +255,7 @@ Vec3 TileMeshBuilder<C>::parentPositionAt(const FineGrid& fine, const std::optio
             parentComponentAt(*parent, parent->positionsM, 3, row, column, 2)};
 }
 
-template <typename C>
-typename TileMeshBuilder<C>::Slope2 TileMeshBuilder<C>::parentSlopeAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column) {
+TileMeshBuilder::Slope2 TileMeshBuilder::parentSlopeAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column) {
     if (!parent) {
         const size_t offset = (static_cast<size_t>(row) * fine.side + column) * 2;
         return {fine.slopes[offset], fine.slopes[offset + 1]};
@@ -290,8 +265,7 @@ typename TileMeshBuilder<C>::Slope2 TileMeshBuilder<C>::parentSlopeAt(const Fine
 }
 
 // Packed parent samples include one extra cell around the tile.
-template <typename C>
-double TileMeshBuilder<C>::parentComponentAt(const ParentLattice& parent, const std::vector<double>& samples, int componentsPerSample,
+double TileMeshBuilder::parentComponentAt(const ParentLattice& parent, const std::vector<double>& samples, int componentsPerSample,
                                              int row, int column, int component) {
     const int southRow = row / parent.fineCellsPerCell,
               westColumn = column / parent.fineCellsPerCell;   // parent cell
@@ -307,8 +281,7 @@ double TileMeshBuilder<C>::parentComponentAt(const ParentLattice& parent, const 
     return southValue * (1.0 - rowFraction) + northValue * rowFraction;
 }
 
-template <typename C>
-void TileMeshBuilder<C>::writeVertex(std::vector<float>& vertices, size_t vertexIndex, const VertexSample& sample) {
+void TileMeshBuilder::writeVertex(std::vector<float>& vertices, size_t vertexIndex, const VertexSample& sample) {
     float* output = &vertices[vertexIndex * Mesh::kFloatsPerVertex];
     auto writePosition = [&output](const Vec3& positionM) {
         *output++ = static_cast<float>(positionM.x);
@@ -327,9 +300,6 @@ void TileMeshBuilder<C>::writeVertex(std::vector<float>& vertices, size_t vertex
     writeSlope(sample.parentSlope);
 }
 
-template class TileMeshBuilder<Spherical>;
-
-template class TileMeshBuilder<Cartesian>;
 
 }  // namespace planet
 }  // namespace chrono

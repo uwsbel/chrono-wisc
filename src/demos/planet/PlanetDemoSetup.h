@@ -36,7 +36,7 @@
 inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateDemoSurface(
     const std::vector<chrono::planet::ChGeoTiffSource>& geotiffs,
     int zoom,
-    double root_tile_deg = 16.0) {
+    double root_tile_deg = 15.0) {
     using namespace chrono::planet;
     std::shared_ptr<ChPlanetSurface> surface;
     try {
@@ -44,7 +44,7 @@ inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateDemoSurface(
             surface = moon::CreateSurface({moon::Dem::GLOBAL_LOW_RES, moon::Dem::APOLLO17_LANDING_SITE}, zoom);
         else
             surface = moon::CreateSurface(geotiffs, zoom);
-        surface->SetRootTileSize(root_tile_deg);
+        surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_deg));
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
         return nullptr;
@@ -61,7 +61,7 @@ inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateDemoSurface(
 inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateSiteSurface(
     const std::vector<chrono::planet::ChGeoTiffSource>& geotiffs,
     int zoom,
-    double root_tile_deg = 16.0) {
+    double root_tile_deg = 15.0) {
     using namespace chrono::planet;
     if (!geotiffs.empty())
         return CreateDemoSurface(geotiffs, zoom, root_tile_deg);
@@ -79,7 +79,7 @@ inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateSiteSurface(
     std::shared_ptr<ChPlanetSurface> surface;
     try {
         surface = moon::CreateSurface(stack, zoom);
-        surface->SetRootTileSize(root_tile_deg);
+        surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_deg));
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
         return nullptr;

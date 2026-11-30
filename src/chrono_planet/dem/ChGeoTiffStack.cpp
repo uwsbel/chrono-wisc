@@ -128,7 +128,7 @@ struct ChGeoTiffStack::Impl {
     // Throws std::runtime_error if the body's SRS string does not parse.
     explicit Impl(const ChPlanetBody& body);
 
-    // Loads a raster for zooms [min_zoom, max_zoom]. Throws std::runtime_error on failure.
+    // Loads a raster. Throws std::runtime_error on failure.
     void addSource(const ChGeoTiffSource& source);
 
     // OGR transforms must be released through GDAL, not delete.
@@ -154,17 +154,10 @@ struct ChGeoTiffStack::Impl {
         ValidityMask mask;        // complete for the base source
     };
 
-    // Finest source valid at zoom over a rect and the coarser fallback under it. Either may be null.
-    struct SelectedSources {
-        const Source* fine = nullptr;
-        const Source* base = nullptr;
-    };
-    SelectedSources selectSources(double minLon, double maxLon, double minLat, double maxLat, int zoom) const;
     // Does a lon/lat rect meet a source's footprint, at any wrap of longitude.
     [[nodiscard]] static bool meets(const Source& source, double minLon, double maxLon, double minLat, double maxLat);
-    // Seamless compositing: the base the zoom picks, then every overlay the rect meets, in the order added.
-    void seamlessGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const;
-    bool seamless_ = false;
+    // The base the zoom picks, then every overlay the rect meets, in the order added.
+    void compositeGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const;
     // Validity mask of a raster, feathered over a fixed ground distance. edgesInvalid fades the
     // raster's own border too, which overlays need and a global base must not have.
     [[nodiscard]] static ValidityMask validityMaskOf(const GeoTIFFLoader& raster, double pixelMetres, double minValid, bool edgesInvalid,
@@ -206,14 +199,6 @@ int ChGeoTiffStack::GetNumSources() const {
     return static_cast<int>(m_impl->sources_.size());
 }
 
-void ChGeoTiffStack::SetSeamless(bool seamless) {
-    m_impl->seamless_ = seamless;
-}
-
-bool ChGeoTiffStack::IsSeamless() const {
-    return m_impl->seamless_;
-}
-
 bool ChGeoTiffStack::Impl::meets(const Source& source, double minLon, double maxLon, double minLat, double maxLat) {
     if (maxLat < source.minLat || minLat > source.maxLat) {
         return false;
@@ -226,7 +211,7 @@ bool ChGeoTiffStack::Impl::meets(const Source& source, double minLon, double max
     return false;
 }
 
-void ChGeoTiffStack::Impl::seamlessGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const {
+void ChGeoTiffStack::Impl::compositeGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const {
     const auto [lon0, lat0, stepLon, stepLat, side, spacing] = grid;
     const size_t n = static_cast<size_t>(side) * side;
     const double lon1 = lon0 + (side - 1) * stepLon, lat1 = lat0 + (side - 1) * stepLat;
@@ -285,33 +270,7 @@ void ChGeoTiffStack::GetHeightGrid(const ChGeoGrid& grid, int zoom, std::vector<
     }
     const size_t n = static_cast<size_t>(side) * side;
     out.assign(n, std::numeric_limits<double>::quiet_NaN());
-    if (m_impl->seamless_) {
-        m_impl->seamlessGrid(grid, zoom, out);
-        return;
-    }
-
-    // Select the active raster and its coarser base, then reconstruct both on the same grid.
-    const double lon1 = lon0 + (side - 1) * stepLon, lat1 = lat0 + (side - 1) * stepLat;
-    const auto [fine, base] = m_impl->selectSources(std::min(lon0, lon1), std::max(lon0, lon1), std::min(lat0, lat1), std::max(lat0, lat1), zoom);
-    const auto baseGrid = base ? m_impl->reconstructGrid(*base, grid) : std::nullopt;
-    if (base && !baseGrid) {
-        // Preserve the stack policy: failure to map the selected base invalidates the whole query.
-        return;
-    }
-    const auto fineGrid = fine ? m_impl->reconstructGrid(*fine, grid) : std::nullopt;
-    // The fine source fades to the base where both have data, and stands alone where only it does.
-    // Even if the fine source failed, the base grid keeps its own holes.
-    for (size_t i = 0; i < n; ++i) {
-        const double baseWeight = baseGrid ? baseGrid->blendWeights[i] : 0.0;
-        const double fineWeight = fineGrid ? fineGrid->blendWeights[i] : 0.0;
-        if (fineWeight > 0.0) {
-            const double weight = baseWeight > 0.0 ? fineWeight : 1.0;
-            const double under = baseGrid ? baseGrid->elevations[i] : 0.0;
-            out[i] = under * (1.0 - weight) + fineGrid->elevations[i] * weight;
-        } else if (baseWeight > 0.0) {
-            out[i] = baseGrid->elevations[i];
-        }
-    }
+    m_impl->compositeGrid(grid, zoom, out);
 }
 
 std::optional<double> ChGeoTiffStack::GetHeight(double lonDeg, double latDeg, int zoom) const {
@@ -521,41 +480,6 @@ double ChGeoTiffStack::Impl::edgeBlendWeight(const Source& source, double pixelC
     // smoothstep01(t) = t*t*(3 - 2*t): zero slope at both ends of the blend.
     const double blendFraction = std::clamp((distancePixels - kFullSupportPx) / std::max(static_cast<double>(source.mask.featherPx) - kFullSupportPx, 1.0), 0.0, 1.0);
     return util::smoothstep01(blendFraction);
-}
-
-ChGeoTiffStack::Impl::SelectedSources ChGeoTiffStack::Impl::selectSources(double minLon, double maxLon, double minLat, double maxLat, int zoom) const {
-    SelectedSources selected;
-    auto& [fine, base] = selected;
-    int smallestZoomRange = std::numeric_limits<int>::max(), finestBaseZoom = std::numeric_limits<int>::min();
-    for (const auto& source : sources_) {
-        bool intersectsGrid = false, coversGrid = false;
-        if (!(maxLat < source.minLat || minLat > source.maxLat)) {
-            for (double shift : {0.0, 360.0, -360.0}) {
-                const double shiftedMinLon = minLon + shift, shiftedMaxLon = maxLon + shift;
-                if (!(shiftedMaxLon < source.minLon || shiftedMinLon > source.maxLon)) {
-                    intersectsGrid = true;
-                }
-                if (shiftedMinLon >= source.minLon && shiftedMaxLon <= source.maxLon && minLat >= source.minLat && maxLat <= source.maxLat) {
-                    coversGrid = true;
-                }
-            }
-        }
-        if (zoom >= source.minZoom && zoom <= source.maxZoom) {
-            if (intersectsGrid && source.maxZoom - source.minZoom < smallestZoomRange) {
-                smallestZoomRange = source.maxZoom - source.minZoom;
-                fine = &source;
-            }
-        } else if (source.maxZoom < zoom && coversGrid && source.maxZoom > finestBaseZoom) {
-            finestBaseZoom = source.maxZoom;
-            base = &source;
-        }
-    }
-    // A complete fine source has nothing to fade to, so treat it as base and sample once.
-    if (fine && fine->mask.complete()) {
-        base = fine;
-        fine = nullptr;
-    }
-    return selected;
 }
 
 // Map geographic coordinates, prepare each axis, then interpolate the raster in two passes.

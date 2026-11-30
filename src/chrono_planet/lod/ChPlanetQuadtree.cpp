@@ -26,7 +26,7 @@
 namespace chrono {
 namespace planet {
 
-using Traits = CoordinateTraits<Spherical>;
+using Traits = SphericalTraits;
 
 namespace {
 
@@ -34,6 +34,9 @@ namespace {
 constexpr double kAltitudePerExtraTileM = 10000.0;
 // Ring half-width bounds in tiles.
 constexpr int kMinRingTiles = 2, kMaxRingTiles = 90;
+// Tiles entirely below the camera's horizon are not refined. The horizon is taken on a sphere this far below both
+// the camera and the tile's lowest point, so terrain up to that deep between them cannot wrongly hide a tile.
+constexpr double kHorizonMarginM = 1000.0;
 // Keeps root add/remove events distinct from per-tile mesh changes in GetMeshSetVersion().
 constexpr unsigned long long kRootVersionStride = 1000003ULL;
 
@@ -44,14 +47,13 @@ struct ChPlanetQuadtree::Impl {
     Impl(std::shared_ptr<const ChPlanetSurface> surface, int view_range)
         : m_surface(std::move(surface)),
           m_radius(m_surface->GetBody().GetRadius()),
-          m_tile_size(m_surface->GetRootTileSize()),
+          m_tile_size(m_surface->GetLevelOfDetail().GetRootTileSize()),
           m_view_range(view_range) {
         // Changes made before the quadtree existed are already in the tiles it builds.
         ChGeoRegion ignored;
         m_seen_version = m_surface->GetFilterChain()->GetChanges(0, ignored);
     }
 
-    void Update(const std::function<util::Vec3(double)>& pose_at, double sim_time);
     void Step(const util::Vec3& camera);
     int Invalidate(const ChGeoRegion& region);
     void PollChanges();
@@ -61,22 +63,17 @@ struct ChPlanetQuadtree::Impl {
     double m_tile_size;       // root tile side, degrees
     int m_view_range;         // ring half-width in tiles at ground level
     double m_split_tiles = 1.0;       // split distance, in widths of the tile
-    double m_horizon_margin = 1000.0; // terrain depth assumed for horizon tests (m), < 0: off
     int m_min_zoom = 0;               // tiles above the horizon split to at least this zoom
     int m_max_zoom = 17;              // tiles never split past this zoom
 
     LodParams Lod() const {
         const double root_width = m_tile_size * util::kPi / 180.0 * m_radius;
-        return {m_split_tiles * root_width, m_horizon_margin, m_radius, m_min_zoom, m_max_zoom};
+        return {m_split_tiles * root_width, kHorizonMarginM, m_radius, m_min_zoom, m_max_zoom};
     }
     std::uint64_t m_seen_version = 0;  // latest filter change already in the tiles
     long long m_rebuilt = 0;           // tiles rebuilt for changes
-    util::Vec3 m_camera;      // position of the last tick
-    bool m_have_tick = false;
-    long long m_tick = 0;
-    double m_prev_time = 0;   // previous Update() call, for interpolation
-    util::Vec3 m_prev_position;
-    std::unordered_map<TileKey, std::unique_ptr<QuadtreeTile<Spherical>>> m_tiles;
+    util::Vec3 m_camera;      // position at the last Update
+    std::unordered_map<TileKey, std::unique_ptr<QuadtreeTile>> m_tiles;
     unsigned long long m_root_version = 0;  // bumped when a root tile is added or removed
 };
 
@@ -94,24 +91,9 @@ ChPlanetQuadtree::ChPlanetQuadtree(std::shared_ptr<const ChPlanetSurface> surfac
 
 ChPlanetQuadtree::~ChPlanetQuadtree() = default;
 
-void ChPlanetQuadtree::Update(const PoseFn& pose_at, double sim_time) {
-    m_impl->Update([&](double t) { return ToVec3(pose_at(t)); }, sim_time);
-}
-
-void ChPlanetQuadtree::Impl::Update(const std::function<util::Vec3(double)>& pose_at, double sim_time) {
-    // The tick this time falls in. The epsilon keeps t = k / 60 exactly on tick k.
-    const long long tick = static_cast<long long>(std::floor(sim_time / kTickS + 1e-6));
-    const bool restart = !m_have_tick || sim_time < m_prev_time;  // first call, or the sim clock was reset
-    if (restart) {
-        m_have_tick = true;
-    }
-    // Step every tick since the last call, or only this one after a restart.
-    for (long long k = restart ? tick : m_tick + 1; k <= tick; ++k) {
-        Step(pose_at(k * kTickS));
-    }
-    m_tick = tick;
-    m_prev_time = sim_time;
-    PollChanges();
+void ChPlanetQuadtree::Update(const ChVector3d& camera) {
+    m_impl->Step(ToVec3(camera));
+    m_impl->PollChanges();
 }
 
 void ChPlanetQuadtree::Impl::PollChanges() {
@@ -133,20 +115,6 @@ int ChPlanetQuadtree::Impl::Invalidate(const ChGeoRegion& region) {
     return rebuilt;
 }
 
-void ChPlanetQuadtree::Update(const ChVector3d& camera, double sim_time) {
-    Impl& m = *m_impl;
-    const double t0 = m.m_prev_time;
-    const util::Vec3 from = m.m_prev_position, to = ToVec3(camera);
-    const bool have = m.m_have_tick && sim_time > t0;
-    m.Update(
-        [&](double t) {
-            const double u = have ? std::clamp((t - t0) / (sim_time - t0), 0.0, 1.0) : 1.0;
-            return util::Vec3{util::lerp(from.x, to.x, u), util::lerp(from.y, to.y, u), util::lerp(from.z, to.z, u)};
-        },
-        sim_time);
-    m.m_prev_position = to;
-}
-
 void ChPlanetQuadtree::Impl::Step(const util::Vec3& camera) {
     m_camera = camera;
 
@@ -157,20 +125,28 @@ void ChPlanetQuadtree::Impl::Step(const util::Vec3& camera) {
     const int extraTiles = static_cast<int>(std::ceil(Traits::elevationOf(camera.x, camera.y, camera.z, m_radius) / kAltitudePerExtraTileM));
     const int range = std::clamp(m_view_range + extraTiles, kMinRingTiles, kMaxRingTiles);
 
-    const int nLon = static_cast<int>(std::round(360.0 / m_tile_size));
-    const int nLat = static_cast<int>(std::round(180.0 / m_tile_size));
+    const int nLon = Traits::tilesAroundEquator(m_tile_size), nLat = Traits::tilesPoleToPole(m_tile_size);
 
     std::unordered_set<TileKey> needed;
     for (int dy = -range; dy <= range; ++dy) {
-        for (int dx = -range; dx <= range; ++dx) {
-            const TileKey key{((centreX + dx) % nLon + nLon) % nLon, std::clamp(centreY + dy, 0, nLat - 1)};
+        const int y = centreY + dy;
+        if (y < 0 || y >= nLat) {
+            continue;
+        }
+        // Tiles narrow toward the poles, so a row there needs more of them each side to reach as far over the
+        // ground; the row that touches a pole meets the camera's meridian from every longitude.
+        const double nearLatDeg = std::min(std::abs(y * m_tile_size - 90.0), std::abs((y + 1) * m_tile_size - 90.0));
+        const bool polar = y == 0 || y == nLat - 1;
+        const int rangeLon = polar ? nLon / 2 : std::min(nLon / 2, static_cast<int>(std::ceil(range / util::cosLatClamped(nearLatDeg))));
+        for (int dx = -rangeLon; dx <= rangeLon; ++dx) {
+            const TileKey key{((centreX + dx) % nLon + nLon) % nLon, y};
             needed.insert(key);
             if (m_tiles.count(key)) {
                 continue;
             }
             const auto [cLon, cLat] = Traits::tileCenterPosition(key, m_tile_size);
             const double half = m_tile_size * 0.5;
-            m_tiles[key] = std::make_unique<QuadtreeTile<Spherical>>(Spherical::Boundary{cLon, cLat, half, half}, m_surface);
+            m_tiles[key] = std::make_unique<QuadtreeTile>(Spherical::Boundary{cLon, cLat, half, half}, m_surface);
             m_root_version++;
         }
     }
@@ -227,18 +203,6 @@ int ChPlanetQuadtree::GetMaxZoom() const {
 
 double ChPlanetQuadtree::GetSplitDistance() const {
     return m_impl->m_split_tiles;
-}
-
-void ChPlanetQuadtree::SetHorizonMargin(double margin) {
-    m_impl->m_horizon_margin = margin;
-}
-
-double ChPlanetQuadtree::GetHorizonMargin() const {
-    return m_impl->m_horizon_margin;
-}
-
-long long ChPlanetQuadtree::GetTick() const {
-    return m_impl->m_tick;
 }
 
 int ChPlanetQuadtree::GetNumRootTiles() const {

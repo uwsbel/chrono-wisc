@@ -195,7 +195,7 @@ struct ChRockLayer::Model {
         rock.tiltRad = static_cast<float>(kMaxTiltRad * tiltSample * tiltSample);
         rock.tiltAzRad = static_cast<float>(util::kTwoPi * hash(gx, gy, octaveIndex * 29 + 112));
         rock.buryFrac = static_cast<float>(0.15 + 0.25 * hash(gx, gy, octaveIndex * 29 + 113));
-        // Resolved modulo RockMeshes::kCount by the consumer.
+        // Resolved modulo ChRockShape::kCount by the consumer.
         rock.meshId = static_cast<std::uint16_t>(hash(gx, gy, octaveIndex * 29 + 114) * 65535.f);
         return rock;
     }
@@ -305,7 +305,7 @@ std::vector<ChRockInstance> ChRockLayer::Query(double minLonDeg, double minLatDe
     return out;
 }
 
-std::array<double, 4> ChRockLayer::GetOrientation(const ChRockInstance& rock) {
+ChQuaterniond ChRockLayer::GetOrientation(const ChRockInstance& rock) {
     // Yaw about the local up, then a lean about a horizontal axis. Double trig keeps the quaternion unit.
     const double halfYawRad = 0.5 * static_cast<double>(rock.yawRad);
     const double halfTiltRad = 0.5 * static_cast<double>(rock.tiltRad);
@@ -322,7 +322,8 @@ std::array<double, 4> ChRockLayer::GetOrientation(const ChRockInstance& rock) {
         tiltQuaternion[3] * yawQuaternion[1] - tiltQuaternion[0] * yawQuaternion[2] + tiltQuaternion[1] * yawQuaternion[3] + tiltQuaternion[2] * yawQuaternion[0],
         tiltQuaternion[3] * yawQuaternion[2] + tiltQuaternion[0] * yawQuaternion[1] - tiltQuaternion[1] * yawQuaternion[0] + tiltQuaternion[2] * yawQuaternion[3],
         tiltQuaternion[3] * yawQuaternion[3] - tiltQuaternion[0] * yawQuaternion[0] - tiltQuaternion[1] * yawQuaternion[1] - tiltQuaternion[2] * yawQuaternion[2]};
-    return util::normalized4(orientation);
+    const std::array<double, 4> unit = util::normalized4(orientation);
+    return ChQuaterniond(unit[3], unit[0], unit[1], unit[2]);
 }
 
 double ChRockLayer::GetCenterRise(const ChRockInstance& rock, double bottomExtentM, double totalHeightM) {

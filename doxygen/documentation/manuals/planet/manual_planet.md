@@ -10,8 +10,8 @@ Chrono::Planet turns elevation data and procedural relief into terrain on a
 spherical body, for physics (through Chrono::Vehicle's `PlanetTerrain` and
 `PlanetSCMTerrain`) and for rendering (through a level-of-detail quadtree).
 The module has no built-in body. You describe the body, point it at your
-DEMs and choose its relief; presets for the Moon and Mars are provided as
-ready-made examples of doing exactly that.
+DEMs and choose its relief; a preset for the Moon is provided as a
+ready-made example of doing exactly that.
 
 
 # Concepts {#planet_concepts}
@@ -38,15 +38,19 @@ every longitude and latitude is on that sphere. The height at a point is
 
 All of these are pure functions of longitude, latitude and level of detail.
 That is what lets a physics terrain and a renderer built on the same surface
-agree to the millimeter without sharing any state.
+agree to the millimeter, at the same zoom, without sharing any state.
 
-**Zoom and spacing.** A *zoom* is a quadtree level: 0 is a root tile (16
-degrees by default), and each level halves the tile. The DEM stack picks its
-raster by zoom. Filters see a *spacing*: relief features too small
+**Zoom and spacing.** A *zoom* is a quadtree level: 0 is a root tile (15
+degrees by default), and each level halves the tile. The root tile size must
+divide 180 degrees, so that whole tiles cover the body (`ChLevelOfDetail`
+throws otherwise). Filters see a *spacing*: relief features too small
 to be resolved at that ground spacing fade out, so a coarse tile and a fine
 tile show consistent terrain. Physics queries use the surface's fixed zoom
 (`SetZoom`, 15 by default, about 0.2 m on the Moon), whose spacing equals the
-vertex spacing of the renderer's mesh at that level.
+vertex spacing of the renderer's mesh at that level. A mesh drawn at a finer
+zoom than that shows relief the physics terrain does not have: to make the two
+agree under a rover, set the surface's zoom to the quadtree's finest
+(`ChPlanetQuadtree::SetMaxZoom`).
 
 
 # Setting up a body {#planet_new_body}
@@ -76,14 +80,20 @@ or an authority code such as `IAU_2015:30100` when your PROJ database has it.
 
 ~~~{.cpp}
 auto surface = chrono_types::make_shared<ChPlanetSurface>(body);
-surface->AddGeoTiff({"europa_global.tif", 0, 4});   // coarse global DEM for zooms 0-4
-surface->AddGeoTiff({"europa_site.tif", 5, 30});    // regional DEM for zooms 5 and finer
+surface->AddGeoTiff({"europa_global.tif", 0, 4});   // base: a whole-body DEM (min_zoom 0)
+surface->AddGeoTiff({"europa_site.tif", 5, 30});    // overlay: a regional DEM (min_zoom over 0)
 ~~~
 
-At each zoom the raster whose range contains it provides the height. Where it
-ends or has holes it fades, over 500 m of ground, into the finest coarser
-raster that covers the area. `AddGeoTiff` throws `std::runtime_error` with the
-reason if a file cannot be used.
+A raster with `min_zoom` 0 is a *base*: it covers the whole body. With several
+bases, a query's zoom picks one, the one whose zoom range holds it, so a coarse
+global model can serve distant tiles and a finer one the nearer. Every other
+raster is an *overlay*: wherever a query meets it, it is laid over the base, in
+the order the overlays were added (add the coarser first), and it fades into
+what is under it over 500 m of ground at its edges and holes
+(`ChGeoTiffSource::feather_m`). Which overlays a point gets depends on where it
+is and not on the zoom asked, so tiles of different zooms meet on one ground.
+`AddGeoTiff` throws `std::runtime_error` with the reason if a file cannot be
+used.
 
 Rasters are read through GDAL, so GeoTIFF, PDS, ISIS cubes and the other GDAL
 formats all work. `ChGeoTiffSource` describes how to read the values:
@@ -91,7 +101,9 @@ formats all work. `ChGeoTiffSource` describes how to read the values:
 | Field | Default | Use |
 |---|---|---|
 | `path` | | File, absolute or relative to the working directory. |
-| `min_zoom`, `max_zoom` | 0, 30 | Zoom range the raster serves. |
+| `min_zoom` | 0 | 0 for a base raster, above 0 for an overlay. |
+| `max_zoom` | 30 | Finest zoom a base raster serves; not used for an overlay. |
+| `feather_m` | 500 | Ground distance over which an overlay fades at its edges and holes. |
 | `band` | 1 | Band holding the elevations. |
 | `scale`, `offset` | 1, 0 | Convert stored values to meters, for example `scale = 1000` for kilometers. |
 | `values_are_radii` | false | Values are distances from the body center; the radius is subtracted. |
@@ -126,11 +138,11 @@ layers, which add them procedurally. Every layer's default parameters describe
 ~~~{.cpp}
 ChCraterLayer::Params craters = moon::CraterParams();  // start from a calibrated set
 craters.complex_diameter_km = 15.0 * moon::kGravity / body.GetSurfaceGravity();  // ~1/g scaling
-surface->AddLayer(chrono_types::make_shared<ChCraterLayer>(body, craters));
+surface->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, craters));
 
 ChRockLayer::Params rocks;
 rocks.coverage = 0.03;  // Golombek-Rapp k: fraction of the ground covered by rocks
-surface->AddLayer(chrono_types::make_shared<ChRockLayer>(body, rocks));
+surface->AddFilter(chrono_types::make_shared<ChRockLayer>(body, rocks));
 ~~~
 
 | Layer | What it adds | Key parameters |
@@ -183,11 +195,17 @@ auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(quadtree, 
 Configure the surface fully before sharing it: queries are thread-safe,
 configuration is not.
 
+A site frame is flat: positions are meters east and north of the origin on a
+plane, and gravity is constant along -z. That suits the few kilometers a
+surface simulation covers, and no more. The plane leaves the sphere by
+d^2 / 2R at a distance d from the origin: on the Moon 0.3 m at 1 km and 7 m at
+5 km. The planet is large in what is drawn, not in what the dynamics see.
+
 The quadtree refines a tile once the camera comes within one tile width of it
 (`ChPlanetQuadtree::SetSplitDistance`, in tile widths), and does not refine
-tiles below the camera's horizon (`SetHorizonMargin`, the terrain depth assumed
-between them, 1 km by default; negative turns it off). Raise the split distance
-for more detail at a distance, at the cost of more tiles.
+tiles below the camera's horizon. Raise the split distance for more detail at a
+distance, at the cost of more tiles. Call `Update` with the camera position
+whenever the view should follow it; splits are complete when it returns.
 
 
 # Run-time deformation {#planet_deformation}
@@ -238,9 +256,8 @@ two overlap is carried over as it is, particles with their stress, so the rover
 does not sink into fresh soil. The wheels, added with `AddWheel`, stamp their
 footprints as ruts into a `ChDeformationFilter`, and `Publish` writes them, with
 the berms of soil the wheels push up beside them, so the drawn terrain and the
-sensors see them. `UpdateLooseSoil` meshes the soil thrown up or pushed aside
-(`ChSparseSdfGrid`, clods of about the particle spacing), and `MeasureEjecta`
-reports the soil thrown into free flight at each wheel, for a `vehicle::ChDustField`.
+sensors see them. `MeasureEjecta` reports the soil thrown into free flight at
+each wheel, for a `vehicle::ChDustField`.
 
 ~~~{.cpp}
 PlanetCRMWindow soil(sys, surface, site, ruts, spacing, [&](PlanetCRMTerrain& crm) {
@@ -276,24 +293,39 @@ slower than real time: at 0.03 m spacing with two cameras, about 0.05x.
 
 # Module layout {#planet_layout}
 
-Each folder of `src/chrono_planet` holds one concern, and depends only on those
-listed before it:
+Each folder of `src/chrono_planet` holds one concern:
 
 | Folder | Concern |
 |---|---|
-| `core/` | Internal math, noise, hashing, threading and profiling |
-| (top level) | The body, site frame, level-of-detail schedule, geographic grid, and the surface |
+| `core/` | Internal math, noise, hashing and threading |
 | `samplers/` | The sampler interface and generic samplers |
 | `dem/` | GeoTIFF stacks (GDAL stays inside this folder's sources) |
 | `filters/` | The filter interface, filter chains, general filters, deformation |
+| (top level) | The body, site frame, level-of-detail schedule, geographic grid, and the surface |
 | `procedural/` | Relief layers and their internal field helpers |
-| `geometry/` | Rock shape meshes, for rendering and collision, and meshes of splatted spheres (`ChSparseSdfGrid`) |
+| `geometry/` | Rock shape meshes, for rendering and collision |
 | `lod/` | The quadtree and tile mesh building; `ChPlanetQuadtree.h` and `ChTileMesh.h` are its public face |
 | `planets/` | Body presets, built only on the public API; the Moon's is split into terrain (`ChMoon.h`) and DEM resources (`ChMoonDem.h`) |
 | `visualization/` | The VSG plugins (terrain, and meshes that change from frame to frame), in their own library |
 
+`core/` depends on nothing else in the module. `samplers/` and `filters/` hold
+interfaces, with the body, site frame and grid of the top level as their
+vocabulary; `dem/` implements a sampler. The surface, at the top level, puts
+them together: it includes `samplers/`, `filters/` and, for the `AddGeoTiff`
+shortcut, `dem/`. `procedural/` and `geometry/` implement filters and never
+include the surface; `lod/`, `planets/` and `visualization/` are built on it.
+
 The terrain model never includes rendering code: the surface knows zoom
 levels only through `ChLevelOfDetail`.
+
+Only public headers are installed. `core/`, the tile building behind
+`ChPlanetQuadtree`, `GeoTIFFLoader.h` and `FieldGrid.h` are internal to the
+library.
+
+Physics terrains built on a surface (`PlanetTerrain`, `PlanetSCMTerrain`,
+`PlanetCRMWindow`) live in Chrono::Vehicle, next to the terrains they derive
+from, as `CRMTerrain` does for Chrono::FSI. The VSG plugins live here, in
+`Chrono_planet_vsg`.
 
 
 ## Following an elevation query
@@ -322,7 +354,7 @@ A failed mapping returns `nullopt`; a mapped sample without usable data has
 zero blend weight. Only the final public height grid represents missing data
 as NaN.
 
-`CoordinateTraits<Spherical>::elevationGrid` samples mesh heights before
+`SphericalTraits::elevationGrid` samples mesh heights before
 conversion to planet-centered Cartesian positions, including the optional
 cache of static heights.
 
@@ -330,61 +362,13 @@ Users linking Chrono from an external project need only the public surface
 and sampler APIs above; the caching and GDAL implementation stay internal.
 
 
-## Cartesian terrain tiles
-
-The coordinate templates support both `Spherical` and `Cartesian`.
-Cartesian bounds and camera positions use local east/north/up meters in a
-`ChSiteFrame`. The same planet surface supplies the heights; z is elevation
-minus the site's origin elevation. This is a local site approximation, not a
-second global projection, and grids must stay outside the polar caps.
-
-For developers using the tile-building API:
-
-~~~{.cpp}
-#include "chrono_planet/lod/CartesianCoordinates.h"
-#include "chrono_planet/lod/QuadtreeTile.h"
-
-ChSiteFrame site = surface->MakeSiteFrame(30.75, 20.19);
-Cartesian::Boundary bounds{0, 0, 100, 100, site};  // 200 m square
-TileMeshBuilder<Cartesian> builder(surface);
-auto mesh = builder.build(bounds, 5);
-
-QuadtreeTile<Cartesian> tile(bounds, surface);
-LodParams lod{200, -1, surface->GetBody().GetRadius()};
-tile.updateLOD({0, 0, 50}, lod);  // local camera; no spherical horizon culling
-~~~
-
-Splits build all four child meshes synchronously. `invalidate` takes a local
-x/y rectangle and a spacing threshold in meters; call it when the surface
-changes. Static height caching, parent interpolation and skirts are shared
-with spherical tiles. Cartesian sampling currently evaluates geographic
-points individually, so large procedural grids can cost more than spherical
-grid sampling.
-
-`ChPlanetQuadtree` and `ChPlanetVisualizationVSG` remain the global spherical
-streamer and renderer. A Cartesian consumer uses the template tile API and
-interprets mesh centers and vertex positions directly in its site frame.
-
 ## On-demand sampling
 
-Both spherical and Cartesian LOD tiles are built when `Update` or `updateLOD`
-needs them; there is no background prefetch queue or camera extrapolation.
-A split is fully built before the update returns. This simplifies ownership
-and shutdown, but entering detailed terrain can make an update take longer.
-SCM likewise samples previously unseen nodes on demand and retains its height
-cache. Its deformation-statistics worker is independent and remains available.
-
-External users should remove calls to `SetPrefetchBudget`, `GetPendingMeshes`,
-and `PlanetSCMTerrain::SetPrefetchPose`, and stop setting SCM's `prefetch`,
-`prefetch_lookahead`, and `prefetch_half_width` parameters. `TileBuildWorker`
-and `PlanetSCMHeightFunctor::Warm` have been removed.
-
-## Removed shading APIs
-
-The unused baked normal/height maps and standalone Planet Hapke model have
-been removed. External users must drop the third `shading_bakes` constructor
-argument from `ChPlanetQuadtree`; `ChTileBake`, `ChTileMesh::bake`, and
-`ChMoonPhotometry.h` are no longer provided. VSG uses its existing PBR material.
+Tiles are built when `ChPlanetQuadtree::Update` needs them; there is no
+background prefetch queue or camera extrapolation. A split is fully built
+before the update returns. This simplifies ownership and shutdown, but
+entering detailed terrain can make an update take longer. SCM likewise samples
+previously unseen nodes on demand and retains its height cache.
 
 
 # Extending the module {#planet_extending}
@@ -433,16 +417,19 @@ Presets live in `chrono_planet/planets` and use only the public API.
 
   Resources live in `data/planet/moon` (see its README). `moon::CreateSurface`
   also accepts any `ChGeoTiffSource` list, or none.
-- `chrono::planet::mars`: radius 3389.5 km, gravity 3.721 m/s^2, with
-  `mars::FilterChain()`. Its relief
-  parameters are **not calibrated**: they reuse the lunar crater shapes with
-  the transition diameter scaled by 1/gravity and a 5% boulder cover, as a
-  starting point to tune against site data.
 
 
 # Known limitations {#planet_limitations}
 
 - Bodies are spheres; there is no ellipsoid.
+- Tiles and the lattices craters and rocks are scattered on are laid out in
+  longitude and latitude. Tiles narrow toward the poles (they are split north
+  and south only where that keeps them near square, and not at all within 0.1
+  degree of a pole), and the crater lattice's cells narrow with them, so
+  craters crowd as 1 / cos(latitude): about 6 times as many per square
+  kilometer at 80 degrees as at the equator.
+- A raster is read whole into memory, as 8 bytes a pixel: a 64 px/deg global
+  model takes about 2 GB.
 - Each raster pixel's value is placed at the pixel's geotransform corner,
   regardless of the file's `AREA_OR_POINT` registration. Area-registered
   rasters, the GeoTIFF default, therefore read half a pixel to the north-west.

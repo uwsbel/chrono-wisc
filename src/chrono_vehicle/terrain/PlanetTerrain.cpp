@@ -20,7 +20,6 @@
 
 #include "chrono_planet/ChSiteHoles.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
-#include "chrono/geometry/ChTriangleMeshSoup.h"
 
 #include "chrono_vehicle/terrain/PlanetTerrain.h"
 
@@ -39,7 +38,6 @@ PlanetTerrain::PlanetTerrain(ChSystem* system,
       m_resolution(0.25),
       m_margin(4.0),
       m_friction(0.8f),
-      m_soup(false),
       m_center(0, 0) {}
 
 PlanetTerrain::~PlanetTerrain() {}
@@ -113,19 +111,9 @@ void PlanetTerrain::RebuildPatch(const ChVector2d& center) {
         }
     planet::CutSiteHoles(*mesh, m_holes);
 
-    std::shared_ptr<ChTriangleMesh> coll_mesh = mesh;
-    if (m_soup) {
-        auto soup = chrono_types::make_shared<ChTriangleMeshSoup>();
-        const auto& v = mesh->GetCoordsVertices();
-        soup->GetTriangles().reserve(mesh->GetIndicesVertices().size());
-        for (const auto& f : mesh->GetIndicesVertices())
-            soup->AddTriangle(v[f[0]], v[f[1]], v[f[2]]);
-        coll_mesh = soup;
-    }
-
     auto body = chrono_types::make_shared<ChBody>();
     body->SetFixed(true);
-    auto shape = chrono_types::make_shared<ChCollisionShapeTriangleMesh>(m_material, coll_mesh, true, false, 0.005);
+    auto shape = chrono_types::make_shared<ChCollisionShapeTriangleMesh>(m_material, mesh, true, false, 0.005);
     body->AddCollisionShape(shape);
     body->EnableCollision(true);
     for (int family : m_disallowed_families)

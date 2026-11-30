@@ -8,7 +8,7 @@ body from GeoTIFF digital elevation models: a stack of DEMs sampled at any
 longitude, latitude and level of detail, procedural crater, rock and roughness
 layers below the DEM resolution, and a quadtree of terrain tiles that streams
 around a moving viewpoint. Nothing in the core is tied to a particular body;
-presets for the Moon and Mars live under `chrono_planet/planets`.
+a preset for the Moon lives under `chrono_planet/planets`.
 Chrono::Vehicle builds two terrain models on it: `PlanetTerrain` (a rigid
 collision patch that follows the vehicle) and `PlanetSCMTerrain` (the SCM soil
 model over the unbounded surface).
@@ -63,8 +63,9 @@ but not its headers: the public headers do not include GDAL.
 
 4. Optional settings:
     - `CH_PLANET_SIMD` selects the instruction set for the terrain grid loops
-      (`avx2`, the default, `native`, or `off`). Contraction is always off so
-      every build produces the same heights.
+      (`off`, the default, the compiler's baseline; `avx2`, on x86-64 only; or
+      `native`). Contraction is always off so every build produces the same
+      heights.
 
 5. Press 'Generate' and build as usual.
 
@@ -155,6 +156,6 @@ terrain" panel with a wireframe checkbox and tile counts:
 
 The boulder helper the rover and vehicle demos share, `PlanetBoulderField.h`,
 shows how to turn the surface's `ChRockLayer` instances into Chrono bodies:
-each rock's mesh from `RockMeshes` becomes the visual shape and its coarsest
-level of detail the convex collision hull, placed on the rock bed the surface
-already carries.
+each rock's `ChRockShape` gives the mesh to draw and the points of its convex
+collision hull, both scaled by the rock's radius and placed on the rock bed the
+surface already carries.

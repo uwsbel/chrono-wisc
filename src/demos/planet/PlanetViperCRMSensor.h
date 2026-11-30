@@ -150,7 +150,7 @@ double start_x, start_y, start_heading;
 
 // Rendered terrain: quadtree root tile (deg), ring half-width (tiles), range given to the sensors (m), and detail
 // next to the rover (see demo_PLANET_Viper_SCM_Sensor)
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 4;
 const double terrain_range = 1500.0;
 const int max_zoom = 19;

@@ -195,6 +195,8 @@ struct OctaveCraters {
 std::vector<OctaveCraters> instantiate(const Model& m, double originLonDeg, double originLatDeg, double lon1, double lat1, double invSampleSpacingDeg) {
     std::vector<OctaveCraters> out;
     std::vector<std::pair<int, int>> jobs;   // (octave, row)
+    // East and west a crater reaches more cells the farther the grid is from the equator, see GetHeight.
+    const double reachLonCells = kReachCells / std::min(util::cosLatClamped(originLatDeg), util::cosLatClamped(lat1));
     for (int octaveIndex = 0; octaveIndex < m.count(); ++octaveIndex) {
         const double fade = m.octaveFade(octaveIndex, invSampleSpacingDeg);
         if (fade <= 0.0) {
@@ -217,7 +219,7 @@ std::vector<OctaveCraters> instantiate(const Model& m, double originLonDeg, doub
     for (int t = 0; t < jobCount; ++t) {
         const int octaveIndex = jobs[t].first, gy = jobs[t].second;
         OctaveCraters& octaveInfo = out[octaveIndex];
-        const int gx0 = fastFloor((originLonDeg - kReachCells * octaveInfo.cellSizeDeg) * octaveInfo.invCellSizeDeg), gx1 = fastFloor((lon1 + kReachCells * octaveInfo.cellSizeDeg) * octaveInfo.invCellSizeDeg);
+        const int gx0 = fastFloor(originLonDeg * octaveInfo.invCellSizeDeg - reachLonCells), gx1 = fastFloor(lon1 * octaveInfo.invCellSizeDeg + reachLonCells);
         std::vector<CraterInstance>& row = octaveInfo.rows[gy - octaveInfo.gy0];
         for (int gx = gx0; gx <= gx1; ++gx) {
             if (auto crater = CraterInstance::make(gx, gy, octaveIndex, m)) {
@@ -357,19 +359,26 @@ double ChCraterLayer::GetHeight(double lonDeg, double latDeg, double sampleSpaci
         if (fade <= 0.0) {
             break;
         }
+        // A crater reaches kReachCells of a cell over the ground. Cells are square in degrees, so away from the
+        // equator that is more of them east and west: 1 / cos(latitude) as many.
         const double invCellSizeDeg = m.octave(octaveIndex).invCellSizeDeg;
-        field::forEachCellNear(lonDeg * invCellSizeDeg, latDeg * invCellSizeDeg, kReachCells, [&](int gx, int gy) {
-            const auto candidate = CraterInstance::make(gx, gy, octaveIndex, m);
-            if (!candidate) {
-                return;
+        const double x = lonDeg * invCellSizeDeg, y = latDeg * invCellSizeDeg, reachLonCells = kReachCells / cosLat;
+        const int gx0 = fastFloor(x - reachLonCells), gx1 = fastFloor(x + reachLonCells);
+        const int gy0 = fastFloor(y - kReachCells), gy1 = fastFloor(y + kReachCells);
+        for (int gy = gy0; gy <= gy1; ++gy) {
+            for (int gx = gx0; gx <= gx1; ++gx) {
+                const auto candidate = CraterInstance::make(gx, gy, octaveIndex, m);
+                if (!candidate) {
+                    continue;
+                }
+                const CraterInstance& crater = *candidate;
+                const double dLon = util::wrapLongitude(lonDeg - crater.centerLonDeg);
+                const double offsetEastKm = dLon * cosLat * kKmPerDeg, offsetNorthKm = (latDeg - crater.centerLatDeg) * kKmPerDeg;
+                if (offsetEastKm * offsetEastKm + offsetNorthKm * offsetNorthKm < crater.reachKm * crater.reachKm) {
+                    reliefM += crater.reliefKmAtOffset(offsetEastKm, offsetNorthKm, spacingKm) * 1000.0 * fade;
+                }
             }
-            const CraterInstance& crater = *candidate;
-            const double dLon = util::wrapLongitude(lonDeg - crater.centerLonDeg);
-            const double offsetEastKm = dLon * cosLat * kKmPerDeg, offsetNorthKm = (latDeg - crater.centerLatDeg) * kKmPerDeg;
-            if (offsetEastKm * offsetEastKm + offsetNorthKm * offsetNorthKm < crater.reachKm * crater.reachKm) {
-                reliefM += crater.reliefKmAtOffset(offsetEastKm, offsetNorthKm, spacingKm) * 1000.0 * fade;
-            }
-        });
+        }
     }
     return reliefM;
 }

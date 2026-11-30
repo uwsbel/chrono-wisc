@@ -19,7 +19,6 @@
 #ifndef CH_PLANET_QUADTREE_STREAM_H
 #define CH_PLANET_QUADTREE_STREAM_H
 
-#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -40,8 +39,8 @@ namespace planet {
 /// Terrain tiles for rendering: a ring of root tiles around the camera, each refined by its own
 /// quadtree. Child meshes are built synchronously when a tile splits.
 /// Tiles are built from a ChPlanetSurface, so they show exactly the terrain physics sees on the same
-/// surface. Root tile size comes from the surface (ChPlanetSurface::SetRootTileSize). The tree at a
-/// given simulation time depends only on the camera path, with splits complete before Update returns.
+/// surface. Root tile size comes from the surface (ChPlanetSurface::SetLevelOfDetail). The tree depends
+/// only on the camera positions Update was given, in order: tiles merge a little later than they split.
 ///
 /// Filters that change at run time (for example a ChDeformationFilter fed by a soil model) report what
 /// they changed; every Update polls the surface's filter chain and rebuilds the resident tiles fine
@@ -55,18 +54,9 @@ class CH_PLANET_API ChPlanetQuadtree {
     ChPlanetQuadtree(const ChPlanetQuadtree&) = delete;
     ChPlanetQuadtree& operator=(const ChPlanetQuadtree&) = delete;
 
-    /// Simulation time of one LOD tick (s).
-    static constexpr double kTickS = 1.0 / 60.0;
-
-    /// Camera position (planet-centered, m) at simulation time t.
-    using PoseFn = std::function<ChVector3d(double t)>;
-
-    /// Advance the LOD to `sim_time`, sampling the camera path at each tick along the way.
-    void Update(const PoseFn& pose_at, double sim_time);
-
-    /// Advance the LOD to `sim_time` for a camera now at the given planet-centered position (m).
-    /// Ticks since the previous call interpolate between the two positions.
-    void Update(const ChVector3d& camera, double sim_time);
+    /// Bring the tiles up to date for a camera at the given planet-centered position (m): move the ring of root
+    /// tiles, split and merge, and rebuild what a filter changed. Splits are complete before it returns.
+    void Update(const ChVector3d& camera);
 
     /// How close the camera must come to a tile, in widths of that tile, before the tile splits into four
     /// finer ones (default: 1.0). Smaller values keep fewer, coarser tiles; each tile has up to 64 x 64
@@ -77,24 +67,15 @@ class CH_PLANET_API ChPlanetQuadtree {
     /// Split every tile above the camera's horizon to at least this zoom (quadtree level below the root tiles),
     /// however far the camera is (default: 0). Root tiles have 2 x 2 cells and each zoom doubles that, up to
     /// 64 x 64, so from far away a minimum zoom keeps the planet from being drawn as a coarse polyhedron: at 3,
-    /// with 16 degree root tiles, cells are 1/8 degree.
+    /// with 15 degree root tiles, cells are about 1/8 degree.
     void SetMinZoom(int zoom);
     int GetMinZoom() const;
 
-    /// Never split tiles past this zoom (default: 17). With 16 degree root tiles, cells at zoom 17 are about 6 cm
+    /// Never split tiles past this zoom (default: 17). With 15 degree root tiles, cells at zoom 17 are about 5 cm
     /// across and each zoom halves them; relief layers finer than that, such as regolith roughness, need a
     /// higher zoom to show up close. Past the zoom a camera gets near enough to split, it has no effect.
     void SetMaxZoom(int zoom);
     int GetMaxZoom() const;
-
-    /// Horizon culling: tiles entirely below the camera's horizon are not refined. The horizon is taken on
-    /// a sphere `margin` meters below both the camera and the tile's lowest point, so terrain up to that
-    /// deep between them cannot wrongly hide a tile (default: 1000 m). A negative margin turns it off.
-    void SetHorizonMargin(double margin);
-    double GetHorizonMargin() const;
-
-    /// Last tick stepped. A frame draws the tree this tick ended with.
-    long long GetTick() const;
 
     /// Number of resident root tiles.
     int GetNumRootTiles() const;
@@ -119,11 +100,11 @@ class CH_PLANET_API ChPlanetQuadtree {
     /// The surface the tiles are built from.
     std::shared_ptr<const ChPlanetSurface> GetSurface() const;
 
-    /// Camera position at the last tick (planet-centered, m).
+    /// Camera position at the last Update (planet-centered, m).
     ChVector3d GetCameraPosition() const;
-    /// Camera longitude (x) and latitude (y) at the last tick, in degrees.
+    /// Camera longitude (x) and latitude (y) at the last Update, in degrees.
     ChVector2d GetCameraLonLat() const;
-    /// Camera height above the reference sphere at the last tick (m).
+    /// Camera height above the reference sphere at the last Update (m).
     double GetCameraElevation() const;
 
   private:

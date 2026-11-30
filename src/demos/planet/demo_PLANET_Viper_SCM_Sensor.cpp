@@ -96,7 +96,7 @@ const int zoom = 15;
 
 // Quadtree root tile size (deg), ring half-width (tiles), and the range of terrain given to the sensors (m).
 // The sensors upload every triangle in range each time the scene changes, so the range bounds that cost.
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 4;
 const double terrain_range = 1500.0;
 
@@ -573,13 +573,11 @@ int main(int argc, char* argv[]) {
             viper.Update();
         }
 
-        // Rut summary, computed on a worker thread
+        // Rut summary
         if (time >= next_rut_request) {
-            terrain.RequestRutStats();
+            rut = terrain.GetRutStats();
             next_rut_request += rut_stats_period;
         }
-        if (auto stats = terrain.TakeRutStats())
-            rut = stats;
 
         // Boulders around the rover
         if (use_rocks && step % rock_steps == 0)

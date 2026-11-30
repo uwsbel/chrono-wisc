@@ -80,7 +80,7 @@ const double site_lat = 20.19;
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 10;
 
 // Physics
@@ -337,13 +337,11 @@ int main(int argc, char* argv[]) {
         viper.Update();
 
 
-        // Rut summary, computed on a worker thread
+        // Rut summary
         if (time >= next_rut_request) {
-            terrain.RequestRutStats();
+            stats.rut = terrain.GetRutStats();
             next_rut_request += rut_stats_period;
         }
-        if (auto rut = terrain.TakeRutStats())
-            stats.rut = rut;
 
         // Boulders around the rover
         if (use_rocks && step % 200 == 0)

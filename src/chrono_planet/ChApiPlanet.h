@@ -43,9 +43,9 @@
     surface around a moving viewpoint. Chrono::Vehicle builds rigid and SCM terrains on the surface
     (see vehicle::PlanetTerrain and vehicle::PlanetSCMTerrain).
 
-    Presets for particular bodies (chrono::planet::moon, chrono::planet::mars) live under
-    chrono_planet/planets and use only the public API; they provide filter chains and, for the Moon,
-    DEM resources selected with moon::Dem, and double as templates for new bodies.
+    Presets for particular bodies (chrono::planet::moon) live under
+    chrono_planet/planets and use only the public API; they provide a filter chain and DEM resources selected with
+    moon::Dem, and double as templates for new bodies.
 
     For additional information, see:
     - the [reference manual](@ref manual_planet)

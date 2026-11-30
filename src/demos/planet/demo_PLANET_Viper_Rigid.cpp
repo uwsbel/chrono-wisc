@@ -65,7 +65,7 @@ const double site_lat = 20.19;
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 16.0;
+const double root_tile_deg = 15.0;
 const int view_range_tiles = 10;
 
 // Physics

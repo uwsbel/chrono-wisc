@@ -113,7 +113,7 @@ void ChPlanetVisualizationVSG::OnRender() {
     m_site.ToLonLat(cam.x(), cam.y(), lon, lat);
     const double radius = m_site.GetRadius() + m_site.GetOriginElevation() + cam.z();
     const util::Vec3 p = util::pointOnSphere(lon, lat, radius);
-    m_world->Update(ChVector3d(p.x, p.y, p.z), m_vsys->GetSimulationTime());
+    m_world->Update(ChVector3d(p.x, p.y, p.z));
 
     SyncTiles();
 }

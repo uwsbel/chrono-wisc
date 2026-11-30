@@ -54,8 +54,8 @@ namespace planet {
 /// - A global raster is not bridged across its own wrap edge: the last pixel column before it has no data.
 struct CH_PLANET_API ChGeoTiffSource {
     std::string path;               ///< file path, absolute or relative to the working directory
-    int min_zoom = 0;               ///< coarsest quadtree zoom this raster serves
-    int max_zoom = 30;              ///< finest quadtree zoom this raster serves
+    int min_zoom = 0;               ///< 0: a base raster, covering the whole body. Above 0: an overlay, laid over the base
+    int max_zoom = 30;              ///< for a base raster, the finest quadtree zoom it serves. Not used for an overlay
     int band = 1;                   ///< 1-based raster band holding the elevations
     double scale = 1.0;             ///< multiplier applied to the values, e.g. 1000 for kilometers
     double offset = 0.0;            ///< offset added after scaling (m)
@@ -67,12 +67,18 @@ struct CH_PLANET_API ChGeoTiffSource {
                                         ///< its edges and holes; 0: the stack's default, 500 m. At most 255 pixels
 };
 
-/// Elevation source backed by a stack of rasters, each valid over a range of quadtree zooms.
-/// At a given zoom, the raster whose zoom range contains it (the narrowest, if several do) provides the
-/// height; where it has holes or ends, it fades over a ground distance to the finest coarser raster
-/// that covers the area. Where nothing covers a point, the source reports no data.
-/// Nodata pixels are never interpolated into heights, so a base raster with holes reports no data
-/// there and the surface's fallback fills them.
+/// Elevation source backed by a stack of rasters: a base under overlays.
+///
+/// The base is a whole-body raster (min_zoom 0). With several, a query's zoom picks one: the one whose zoom range
+/// holds it (the narrowest, if several do), else the finest, so a coarse global model serves distant tiles and a
+/// finer one the nearer. Over the base every overlay (min_zoom over 0) a query meets is laid, in the order the
+/// overlays were added, coarser first, each fading into what is under it over its own feather
+/// (ChGeoTiffSource::feather_m) at its edges and holes. Which overlays a point gets depends on where it is, not
+/// on the zoom asked, so tiles of different zooms meet on one ground. A coarse tile over a fine overlay reads that
+/// overlay at the tile's own spacing, without filtering it first.
+///
+/// Where nothing covers a point, the source reports no data. Nodata pixels are never interpolated into heights,
+/// so a base raster with holes reports no data there and the surface's fallback fills them.
 class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
   public:
     /// Construct an empty stack for the given body.
@@ -88,23 +94,6 @@ class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
 
     /// Number of rasters loaded.
     int GetNumSources() const;
-
-    /// Seamless compositing (default: off).
-    ///
-    /// Off, a query's zoom picks the rasters: the one whose zoom range holds it, faded into the finest coarser one
-    /// that covers the query. Two rasters of one place never hold the same heights, so along the line where a tile of
-    /// one zoom meets a tile of the next, where the pick changes, the ground steps by their difference: a wall.
-    ///
-    /// On, the pick depends on where a point is, not on the zoom asked. The base is the whole-body raster
-    /// (min_zoom 0) the zoom picks, as before. Over it every overlay (min_zoom over 0) the query meets is laid, in the
-    /// order the overlays were added, coarser first, each fading into what is under it over its own feather
-    /// (ChGeoTiffSource::feather_m) at its edges and holes. An overlay's zoom range is then not used. A coarse tile
-    /// over a fine overlay reads that overlay at the tile's own spacing, without filtering it first.
-    ///
-    /// With a feather as wide as the rasters differ at an overlay's edge is steep, this gives one ground at every
-    /// level of detail, for any stack of rasters. Not thread-safe with queries.
-    void SetSeamless(bool seamless);
-    bool IsSeamless() const;
 
     const ChPlanetBody& GetBody() const { return m_body; }
 

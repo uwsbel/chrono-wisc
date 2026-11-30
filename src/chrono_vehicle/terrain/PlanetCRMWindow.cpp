@@ -269,40 +269,6 @@ void PlanetCRMWindow::Advance(double step) {
         Stamp(wheel);
 }
 
-std::shared_ptr<ChTriangleMeshConnected> PlanetCRMWindow::UpdateLooseSoil() {
-    // Clods: radius 0.45 to 0.65 spacings, blend 0.15, meshed at half a spacing
-    const double s = m_spacing;
-    if (!m_loose)
-        m_loose = std::make_unique<planet::ChSparseSdfGrid>(0.5 * s, static_cast<float>(2 * s));
-    std::vector<ChVector3d> positions = m_terrain->GetFluidSystemSPH()->GetParticlePositions();
-    positions.resize(std::min(positions.size(), m_terrain->GetNumSPHParticles()));
-    const double h = m_ruts->GetSpacing();
-    m_loose->Begin();
-    m_num_loose = 0;
-    for (size_t n = 0; n < positions.size(); ++n) {
-        const ChVector3d& p = positions[n];
-        const double u = std::clamp((p.x() - m_columns_origin.x()) / s, 0.0, m_columns_nx - 1.0001);
-        const double v = std::clamp((p.y() - m_columns_origin.y()) / s, 0.0, m_columns_ny - 1.0001);
-        const int a = static_cast<int>(u), b = static_cast<int>(v);
-        const double fu = u - a, fv = v - b;
-        auto at = [&](int i, int j) { return double(m_columns[size_t(i) + size_t(m_columns_nx) * j]); };
-        double ground = (1 - fu) * (1 - fv) * at(a, b) + fu * (1 - fv) * at(a + 1, b) + (1 - fu) * fv * at(a, b + 1) + fu * fv * at(a + 1, b + 1);
-        ground += m_ruts->GetDelta(ChVector2i(static_cast<int>(std::lround(p.x() / h)), static_cast<int>(std::lround(p.y() / h))));
-        if (p.z() < ground + 0.1 * s)
-            continue;
-        // a size of its own for each particle, the same from frame to frame
-        uint32_t hash = static_cast<uint32_t>(n) * 2654435761u;
-        hash ^= hash >> 16;
-        const double size = 0.45 + 0.2 * (hash & 0xffff) / 65535.0;
-        m_loose->SplatSphere(p, size * s, 0.15 * s);
-        ++m_num_loose;
-    }
-    m_loose->Remesh();
-    auto mesh = chrono_types::make_shared<ChTriangleMeshConnected>();
-    m_loose->AppendMeshes(*mesh);
-    return mesh;
-}
-
 size_t PlanetCRMWindow::Publish() {
     if (m_wheels.empty())
         return m_terrain->PublishToDeformation(*m_ruts);

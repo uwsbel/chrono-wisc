@@ -38,7 +38,6 @@
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_vehicle/terrain/ChDustField.h"
-#include "chrono_planet/geometry/ChSdfMesher.h"
 
 namespace chrono {
 namespace vehicle {
@@ -128,15 +127,6 @@ class CH_VEHICLE_API PlanetCRMWindow {
     /// particles handed over.
     size_t EmitDust(ChDustField& dust, double time, double min_speed = 0.05, int splits = 64);
 
-    /// Mesh the loose soil: the particles whose centers rise above the drawn ground (the surface with the ruts the filter
-    /// holds), such as soil thrown up or pushed aside by the wheels, as clods, spheres of about the particle spacing
-    /// barely blended (planet::ChSparseSdfGrid). Call after Publish, and draw the mesh (site
-    /// coordinates) with planet::ChMeshVisualizationVSG. Returns the new mesh.
-    std::shared_ptr<ChTriangleMeshConnected> UpdateLooseSoil();
-
-    /// Number of loose particles at the last UpdateLooseSoil.
-    size_t GetNumLooseParticles() const { return m_num_loose; }
-
     PlanetCRMTerrain& GetTerrain() { return *m_terrain; }
     const planet::ChSiteRegion& GetWindow() const { return m_terrain->GetWindow(); }
     int GetNumMoves() const { return m_moves; }
@@ -189,7 +179,6 @@ class CH_VEHICLE_API PlanetCRMWindow {
     std::vector<float> m_columns;                   // surface height over the window's lattice columns
     int m_columns_nx = 0, m_columns_ny = 0;
     ChVector2d m_columns_origin;
-    std::unique_ptr<planet::ChSparseSdfGrid> m_loose;
     Surface m_carried;                              // soil surface of the window being replaced
     bool m_berms = false;
     double m_force_scale = 1;
@@ -197,7 +186,6 @@ class CH_VEHICLE_API PlanetCRMWindow {
     std::vector<ChVector3d> m_prev_velocities;      // particle velocities at the previous EmitDust
     double m_prev_time = 0;
     std::mt19937 m_rng{7};
-    size_t m_num_loose = 0;
 };
 
 /// @} vehicle_terrain

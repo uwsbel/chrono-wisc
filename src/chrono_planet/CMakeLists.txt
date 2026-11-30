@@ -25,8 +25,12 @@ message(STATUS "GDAL version: ${GDAL_VERSION}")
 # sums the same bits; "native" is faster but not reproducible across machines.
 #-----------------------------------------------------------------------------
 
-set(CH_PLANET_SIMD "avx2" CACHE STRING "Planet module grid-loop ISA: avx2, native or off")
-set_property(CACHE CH_PLANET_SIMD PROPERTY STRINGS avx2 native off)
+set(CH_PLANET_SIMD "off" CACHE STRING "Planet module grid-loop ISA: off (the compiler's baseline), avx2 (x86-64 only) or native")
+set_property(CACHE CH_PLANET_SIMD PROPERTY STRINGS off avx2 native)
+if(CH_PLANET_SIMD STREQUAL "avx2" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  message(WARNING "CH_PLANET_SIMD=avx2 needs an x86-64 target, not ${CMAKE_SYSTEM_PROCESSOR}; using off")
+  set(CH_PLANET_SIMD "off" CACHE STRING "Planet module grid-loop ISA: off (the compiler's baseline), avx2 (x86-64 only) or native" FORCE)
+endif()
 if(CH_PLANET_SIMD STREQUAL "native")
   set(CH_PLANET_SIMD_FLAGS "$<$<CXX_COMPILER_ID:GNU,Clang>:-march=native;-ffp-contract=off>")
 elseif(CH_PLANET_SIMD STREQUAL "avx2")
@@ -55,8 +59,6 @@ set(Chrono_PLANET_FILES
 source_group("" FILES ${Chrono_PLANET_FILES})
 
 set(Chrono_PLANET_CORE_FILES
-    core/BenchProfiler.h
-    core/BenchProfiler.cpp
     core/FieldHash.h
     core/MathUtil.h
     core/MathUtil.cpp
@@ -75,8 +77,6 @@ set(Chrono_PLANET_SAMPLERS_FILES
 source_group("samplers" FILES ${Chrono_PLANET_SAMPLERS_FILES})
 
 set(Chrono_PLANET_DEM_FILES
-    samplers/ChElevationSampler.h
-    samplers/ChElevationSampler.cpp
     dem/ChGeoTiffStack.h
     dem/ChGeoTiffStack.cpp
     dem/GeoTIFFLoader.h
@@ -94,8 +94,6 @@ set(Chrono_PLANET_LOD_FILES
     lod/QuadtreeTile.h
     lod/QuadtreeTile.cpp
     lod/SphericalCoordinates.h
-    lod/CartesianCoordinates.h
-    lod/CartesianCoordinates.cpp
     lod/SphericalCoordinates.cpp
     lod/TileMeshBuilder.h
     lod/TileMeshBuilder.cpp
@@ -113,8 +111,8 @@ set(Chrono_PLANET_FILTERS_FILES
 source_group("filters" FILES ${Chrono_PLANET_FILTERS_FILES})
 
 set(Chrono_PLANET_GEOMETRY_FILES
-    geometry/ChSdfMesher.h
-    geometry/ChSdfMesher.cpp
+    geometry/ChRockShape.h
+    geometry/ChRockShape.cpp
 )
 source_group("geometry" FILES ${Chrono_PLANET_GEOMETRY_FILES})
 
@@ -123,8 +121,6 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChReliefLayer.cpp
     procedural/ChBaseReliefLayer.h
     procedural/ChBaseReliefLayer.cpp
-    procedural/ChBedformLayer.h
-    procedural/ChBedformLayer.cpp
     procedural/ChExposureField.h
     procedural/ChExposureField.cpp
     procedural/ChCraterLayer.h
@@ -133,16 +129,7 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChRockLayer.cpp
     procedural/ChRoughnessLayer.h
     procedural/ChRoughnessLayer.cpp
-    procedural/ChIsotropicRelief.h
-    procedural/ChIsotropicRelief.cpp
     procedural/FieldGrid.h
-    core/FieldHash.h
-    core/Perlin.h
-    core/Perlin.cpp
-    geometry/RockMeshes.h
-    geometry/RockMeshes.cpp
-    geometry/RockSdf.h
-    geometry/RockSdf.cpp
 )
 source_group("procedural" FILES ${Chrono_PLANET_PROCEDURAL_FILES})
 
@@ -154,8 +141,6 @@ set(Chrono_PLANET_PLANETS_FILES
     planets/moon/ChMoon.cpp
     planets/moon/ChMoonDem.h
     planets/moon/ChMoonDem.cpp
-    planets/mars/ChMars.h
-    planets/mars/ChMars.cpp
 )
 source_group("planets" FILES ${Chrono_PLANET_PLANETS_FILES})
 
@@ -164,7 +149,6 @@ source_group("planets" FILES ${Chrono_PLANET_PLANETS_FILES})
 # Neither changes a result and nothing here reads errno.
 set_source_files_properties(
     procedural/ChBaseReliefLayer.cpp
-    procedural/ChBedformLayer.cpp
     procedural/ChCraterLayer.cpp
     procedural/ChRockLayer.cpp
     procedural/ChRoughnessLayer.cpp
@@ -186,7 +170,6 @@ add_library(Chrono_planet
     ${Chrono_PLANET_FILTERS_FILES}
     ${Chrono_PLANET_GEOMETRY_FILES}
     ${Chrono_PLANET_PROCEDURAL_FILES}
-    ${Chrono_PLANET_GEOMETRY_FILES}
     ${Chrono_PLANET_PLANETS_FILES}
 )
 add_library(Chrono::planet ALIAS Chrono_planet)
@@ -225,10 +208,20 @@ install(TARGETS Chrono_planet
 # Install files
 #-------------------------------------------------------------------------------
 
+# Public headers only: core/, the tile building behind ChPlanetQuadtree, and the helpers of dem/, procedural/ and
+# geometry/ are internal, and no public header includes them.
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         DESTINATION include/chrono_planet
         FILES_MATCHING PATTERN "*.h"
-        PATTERN "GeoTIFFLoader.h" EXCLUDE)
+        PATTERN "core" EXCLUDE
+        PATTERN "GeoTIFFLoader.h" EXCLUDE
+        PATTERN "FieldGrid.h" EXCLUDE
+        PATTERN "CoordinateSystems.h" EXCLUDE
+        PATTERN "Quadtree.h" EXCLUDE
+        PATTERN "QuadtreeTile.h" EXCLUDE
+        PATTERN "SphericalCoordinates.h" EXCLUDE
+        PATTERN "TileMeshBuilder.h" EXCLUDE
+        PATTERN "TileMetadata.h" EXCLUDE)
 
 # Dependencies on other Chrono components, for the exported ChronoConfig.
 set(DEPENDENCIES_PLANET "" PARENT_SCOPE)
@@ -243,8 +236,6 @@ if(CH_ENABLE_MODULE_VSG)
   set(Chrono_PLANET_VSG_FILES
       visualization/ChPlanetVisualizationVSG.h
       visualization/ChPlanetVisualizationVSG.cpp
-      visualization/ChMeshVisualizationVSG.h
-      visualization/ChMeshVisualizationVSG.cpp
       visualization/ChMeshDrawsVSG.h
       visualization/ChMeshDrawsVSG.cpp
   )

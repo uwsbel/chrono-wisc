@@ -69,9 +69,6 @@ class CH_VEHICLE_API PlanetTerrain : public ChTerrain {
     /// Set the contact material of the patch (default: the system's default material with SetContactFrictionCoefficient).
     void SetContactMaterial(std::shared_ptr<ChContactMaterial> material) { m_material = material; }
 
-    /// Build the collision mesh as a triangle soup instead of a connected mesh (default: false).
-    void UseTriangleSoup(bool val) { m_soup = val; }
-
     /// Leave a rectangle of site x/y out of the collision mesh, cutting the faces that cross its edges, where other
     /// ground takes over, such as a work site modeled on its own with its own collision shapes. Height queries inside
     /// it go to `height` (site x/y to height, m), if given, such as that ground's top height. Applies from the next patch rebuild; call before Initialize.
@@ -122,7 +119,6 @@ class CH_VEHICLE_API PlanetTerrain : public ChTerrain {
     double m_resolution;
     double m_margin;
     float m_friction;
-    bool m_soup;
     std::shared_ptr<ChContactMaterial> m_material;
 
     ChVector2d m_center;

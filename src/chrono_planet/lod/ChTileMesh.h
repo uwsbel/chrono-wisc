@@ -32,7 +32,7 @@ namespace planet {
 /// @{
 
 /// One tile's renderable geometry: a vertex grid plus skirts, relative to the tile center.
-/// Centers use planet-centered meters for Spherical, site meters for Cartesian. Triangles come from GetIndices(level),
+/// Centers are in planet-centered meters. Triangles come from GetIndices(level),
 /// counter-clockwise seen from outside (up for the grid, outward for the skirts).
 struct CH_PLANET_API ChTileMesh {
     /// Vertex layout: position(3) slope(2) uv(2) parent position(3) parent slope(2). Positions are
@@ -48,7 +48,7 @@ struct CH_PLANET_API ChTileMesh {
     int level = 0;                            ///< quadtree level (zoom)
     double uvMin[2] = {0, 0}, uvSize[2] = {1, 1};              ///< tile extent in global UV
     double centerX = 0, centerY = 0, centerZ = 0, radius = 0;  ///< bounding sphere, skirts included (m)
-    double maxElevation = 0;  ///< highest height: above reference sphere (Spherical) or site origin (Cartesian), m
+    double maxElevation = 0;  ///< highest height above the reference sphere, m
     double minElevation = 0;  ///< lowest height in the same convention, m
     bool fromSplit = false;   ///< built when its parent split (not a root tile, nor a rebuild after a change)
 };

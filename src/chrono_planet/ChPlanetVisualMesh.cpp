@@ -230,7 +230,7 @@ void ChPlanetVisualMesh::ClearHoles() {
 bool ChPlanetVisualMesh::Update(const ChVector3d& viewpoint, double time) {
     // The viewpoint on the planet, for the LOD
     const ChVector3d viewpoint_planet = ToPlanet(viewpoint);
-    m_world->Update(viewpoint_planet, time);
+    m_world->Update(viewpoint_planet);
 
     // Tiles easing in change shape every update until they are done.
     const auto version = m_world->GetMeshSetVersion();

@@ -21,7 +21,7 @@ class ChPlanetSurface;
 // How eagerly the tree refines, shared by every root tile of a quadtree.
 struct LodParams {
     double splitDistanceM0;   // split distance of a root tile (m); level L splits at this / 2^L
-    double horizonMarginM;    // assumed terrain depth below the camera and the tile for horizon tests (m), < 0: off
+    double horizonMarginM;    // assumed terrain depth below the camera and the tile for horizon tests (m)
     double sphereRadiusM;     // body radius (m)
     int minLevel = 0;         // tiles above the horizon split to at least this level
     int maxLevel = 17;        // tiles never split past this level
@@ -39,9 +39,6 @@ inline double lodSplitDistance(int level, const LodParams& p) {
 // horizonMarginM below both the camera and the tile's lowest point.
 inline bool belowHorizon(double cameraRadiusM, double tileMinRadiusM, double tileMaxRadiusM, double distanceM,
                          const LodParams& p) {
-    if (p.horizonMarginM < 0) {
-        return false;
-    }
     const double r0 = std::min(cameraRadiusM, tileMinRadiusM) - p.horizonMarginM;
     if (r0 <= 0) {
         return false;
@@ -52,12 +49,11 @@ inline bool belowHorizon(double cameraRadiusM, double tileMinRadiusM, double til
 }
 
 // One root tile with its LOD tree, each node's mesh, synchronous child mesh builds.
-template <typename CoordSystem>
 class QuadtreeTile {
 public:
-    using Boundary = typename CoordSystem::Boundary;
-    using Position = typename CoordSystem::Position;
-    using Node = QuadTree<TileMetadata, CoordSystem>;
+    using Boundary = Spherical::Boundary;
+    using Position = Spherical::Position;
+    using Node = QuadTree;
 
     // Builds the root mesh synchronously from the surface.
     QuadtreeTile(Boundary b, std::shared_ptr<const ChPlanetSurface> surface);
@@ -75,7 +71,7 @@ public:
     unsigned meshSetVersion() const { return meshSetVersion_; }
 
     // Rebuilds every node touching the rectangle with spacing below the threshold.
-    // Bounds and spacing use degrees for Spherical and site meters for Cartesian. Returns the number of nodes rebuilt.
+    // Bounds and spacing are in degrees. Returns the number of nodes rebuilt.
     int invalidate(double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg);
 
     // Ground height at pos as a mesh at zoomLevel would carry it.
@@ -89,7 +85,6 @@ private:
     void buildMesh(Node* node);                                   // ensures the node has a mesh and metadata
     void rebuildMesh(Node* node);                                 // rebuilds after a change, reusing the node's height cache
     void storeMesh(Node* node, Mesh m);                           // installs a mesh and its metadata
-    Mesh buildTimed(const Boundary& bounds, int level) const;     // generateMesh, timed for the bench
     Mesh generateMesh(const Boundary& bounds, int level) const;
 
     std::shared_ptr<const ChPlanetSurface> surface_;
