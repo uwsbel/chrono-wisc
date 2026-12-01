@@ -33,6 +33,7 @@
 #include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
+#include "chrono_planet/visualization/ChMeshDrawsVSG.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 
 namespace chrono {
@@ -83,6 +84,18 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
 
     /// Show a small "Planet terrain" panel with a wireframe checkbox and tile counts (default: true).
     /// Call before attaching the plugin to have it take effect from the first frame.
+    /// Set how far apart, in pixels of the window, a tile's vertices may be before the tile splits (default: 20).
+    /// Fewer pixels draw finer ground and more tiles. The plugin tells the quadtree the window's height and the
+    /// camera's field of view each time they change, so the detail on screen stays the same when the window is
+    /// resized; this has no effect once a rule of your own is set with ChPlanetQuadtree::SetLodCriterion.
+    void SetLodPixels(double max_pixels) { m_lod_pixels = max_pixels; }
+    double GetLodPixels() const { return m_lod_pixels; }
+
+    /// Stop (false) or resume (true, the default) telling the quadtree about the window, for example when the
+    /// quadtree's detail should follow another camera than the window's.
+    void SetLodFromWindow(bool val) { m_lod_from_window = val; }
+    bool GetLodFromWindow() const { return m_lod_from_window; }
+
     void SetShowGui(bool val);
 
     /// Show or hide the terrain.
@@ -102,7 +115,8 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     class GuiVSG;
 
     /// Build a VSG subgraph for one tile mesh, in site coordinates.
-    vsg::ref_ptr<vsg::Node> BuildTile(const ChTileMesh& mesh) const;
+    /// The triangle mesh of a tile in site coordinates, with the holes cut and, when coloring, a color per vertex.
+    std::shared_ptr<ChTriangleMeshConnected> BuildTile(const ChTileMesh& mesh) const;
 
     /// Add and drop tiles so the scene matches the world's resident meshes.
     void SyncTiles();
@@ -124,8 +138,15 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     std::shared_ptr<vsg3d::ChGuiComponentVSG> m_gui;
 
     vsg::ref_ptr<vsg::Switch> m_terrain_scene;  ///< VSG scene holding the tiles
-    std::unordered_map<std::uint64_t, vsg::ref_ptr<vsg::Node>> m_tiles;  ///< tiles in the scene, by mesh id
+    /// Draws the tiles. They all share the pipeline state of one material, so a new tile costs the upload of its
+    /// vertices and no more.
+    std::unique_ptr<ChMeshDrawsVSG> m_draws;
+    std::shared_ptr<ChVisualMaterial> m_color_material;                  ///< plain white, under the deformation colors
+    std::unordered_map<std::uint64_t, ChMeshDrawsVSG::Draws> m_tiles;    ///< tiles in the scene, by mesh id
     unsigned long long m_mesh_version;          ///< world mesh set version last mirrored
+    bool m_lod_from_window = true;              ///< tell the quadtree the window's size and field of view
+    double m_lod_pixels = 20;                   ///< vertex spacing on screen at which a tile splits
+    double m_lod_told[3] = {0, 0, 0};           ///< field of view, window height and pixels last told
 };
 
 /// @} planet_module

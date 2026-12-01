@@ -104,6 +104,8 @@
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
+#include "chrono_planet/filters/ChFilterChain.h"
+#include "chrono_planet/lod/ChDistanceLod.h"
 
 #include "chrono_vehicle/terrain/PlanetCRMWindow.h"
 
@@ -414,7 +416,7 @@ inline int RunViperCRMSensor(int argc, char* argv[], const ViperCRMScenario& sce
     ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
     auto ruts = chrono_types::make_shared<ChDeformationFilter>(site, rut_spacing);
     auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface->CreateView(ruts), view_range_tiles);
-    world->SetSplitDistance(split_distance);
+    world->SetLodCriterion(chrono_types::make_shared<ChDistanceLod>(split_distance));
     world->SetMaxZoom(max_zoom);
     auto height_at = [&](double x, double y) {
         double lon, lat;

@@ -65,6 +65,42 @@ ChMeshDrawsVSG::Draws ChMeshDrawsVSG::Add(const ChTriangleMeshConnected& mesh, c
     const bool by_face = face_materials.size() == faces.size();
     auto builder = m_vsys->GetVSGShapeBuilder();
 
+    const auto& vertex_colors = mesh.GetCoordsColors();
+    const bool colored = vertex_colors.size() == vertices.size();
+    auto color_of = [&](int vertex) { return colored ? vsg::vec4CH(vertex_colors[vertex]) : vsg::vec4{1.0f, 1.0f, 1.0f, 1.0f}; };
+
+    // A mesh with a normal per vertex and one material is uploaded as it is, each vertex once. That is the common
+    // case (terrain tiles), and a sixth of the vertices of the general layout below.
+    const bool shared_normals = normals.size() == vertices.size() && (face_normals.empty() || std::equal(faces.begin(), faces.end(), face_normals.begin(), face_normals.end(),
+                                                                                                         [](const ChVector3i& a, const ChVector3i& b) { return a == b; }));
+    if (shared_normals && materials.size() == 1 && !faces.empty()) {
+        const size_t n = vertices.size();
+        auto positions = vsg::vec3Array::create(n);
+        auto vertex_normals = vsg::vec3Array::create(n);
+        auto texcoords = vsg::vec2Array::create(n);
+        auto colors = vsg::vec4Array::create(n);
+        for (size_t k = 0; k < n; ++k) {
+            positions->set(k, vsg::vec3CH(vertices[k]));
+            vertex_normals->set(k, vsg::vec3CH(normals[k]));
+            texcoords->set(k, vsg::vec2(0.0f, 1.0f));
+            colors->set(k, color_of(static_cast<int>(k)));
+        }
+        auto indices = vsg::uintArray::create(3 * faces.size());
+        for (size_t f = 0; f < faces.size(); ++f)
+            for (int c = 0; c < 3; ++c)
+                indices->set(3 * f + c, static_cast<unsigned int>(faces[f][c]));
+        auto draw = vsg::VertexIndexDraw::create();
+        draw->assignArrays(vsg::DataList{positions, vertex_normals, texcoords, colors});
+        draw->assignIndices(indices);
+        draw->indexCount = static_cast<uint32_t>(3 * faces.size());
+        draw->instanceCount = 1;
+        builder->CompileNode(draw);
+        auto state = StateFor(materials[0]);
+        state->addChild(draw);
+        draws.push_back({state, draw});
+        return draws;
+    }
+
     // One draw per material, its vertices laid out as the trimesh builder lays them out: positions, normals,
     // texture coordinates and colors, a vertex per face corner
     for (size_t m = 0; m < materials.size(); ++m) {
@@ -78,7 +114,7 @@ ChMeshDrawsVSG::Draws ChMeshDrawsVSG::Add(const ChTriangleMeshConnected& mesh, c
         auto positions = vsg::vec3Array::create(n);
         auto vertex_normals = vsg::vec3Array::create(n);
         auto texcoords = vsg::vec2Array::create(n);
-        auto colors = vsg::vec4Array::create(n, vsg::vec4{1.0f, 1.0f, 1.0f, 1.0f});
+        auto colors = vsg::vec4Array::create(n);
         auto indices = vsg::uintArray::create(n);
         size_t k = 0;
         for (size_t f : selected) {
@@ -88,6 +124,7 @@ ChMeshDrawsVSG::Draws ChMeshDrawsVSG::Add(const ChTriangleMeshConnected& mesh, c
                 positions->set(k, vsg::vec3CH(vertices[face[c]]));
                 vertex_normals->set(k, vsg::vec3CH(smooth ? normals[face_normals[f][c]] : flat));
                 texcoords->set(k, vsg::vec2(0.0f, 1.0f));
+                colors->set(k, color_of(face[c]));
                 indices->set(k, static_cast<unsigned int>(k));
             }
         }

@@ -21,6 +21,7 @@
 
 #include "chrono_planet/planets/ChPlanetPreset.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
+#include "chrono_planet/filters/ChFilterChain.h"
 
 namespace chrono {
 namespace planet {

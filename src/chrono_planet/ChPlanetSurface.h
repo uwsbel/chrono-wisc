@@ -30,6 +30,7 @@
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/samplers/ChElevationSampler.h"
 #include "chrono_planet/filters/ChSurfaceFilter.h"
+#include "chrono_planet/filters/ChFilterChain.h"
 
 namespace chrono {
 namespace planet {

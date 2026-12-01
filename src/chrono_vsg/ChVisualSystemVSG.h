@@ -316,6 +316,9 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     /// Set the camera field of view in degrees (default: 40).
     void SetCameraAngleDeg(double angleDeg) { m_camera_angle_deg = angleDeg; }
 
+    /// Get the camera field of view in degrees.
+    double GetCameraAngleDeg() const { return m_camera_angle_deg; }
+
     /// Set GUI font size (default: 13).
     void SetGuiFontSize(float size);
 

@@ -10,9 +10,6 @@ namespace planet {
 
 namespace {
 
-// Children merge only once the camera has retreated this far past the split distance.
-constexpr double kMergeHysteresis = 1.5;
-
 // Tiles wholly past this latitude are never refined: toward the pole they only grow thinner.
 constexpr double kPolarCapLatDeg = 89.9;
 
@@ -68,12 +65,26 @@ void QuadtreeTile::updateLODRec(Node* node, const ChVector3d& cameraM, const Lod
     bool hidden = false;
     const double distance = distanceTo(node, cameraM, hidden, lod);
     const int level = node->getLevel();
-    const double splitDist = lodSplitDistance(level, lod);
-    const double mergeDist = splitDist * kMergeHysteresis;
     const bool canSplit = level < lod.maxLevel && !hidden;
     const bool forced = level < lod.minLevel;  // with canSplit, not below the horizon
 
-    if (canSplit && (distance < splitDist || forced)) {
+    // What the criterion is told. The horizon, the zoom limits and the polar cap stay the tree's own.
+    const TileMetadata& meta = *node->getType();
+    ChLodTile tile;
+    tile.level = level;
+    tile.center_lon = boundary.centerLonDeg;
+    tile.center_lat = boundary.centerLatDeg;
+    tile.half_width = boundary.halfWidthDeg;
+    tile.half_height = boundary.halfHeightDeg;
+    tile.width = lod.rootWidthM / static_cast<double>(1 << std::min(level, 30));
+    tile.spacing = tile.width / ChLevelOfDetail::GetDivisions(level);
+    tile.min_elevation = meta.minElevation;
+    tile.max_elevation = meta.maxElevation;
+    tile.distance = distance;
+    tile.viewpoint = cameraM;
+    tile.body_radius = radiusM_;
+
+    if (canSplit && (forced || lod.criterion->ShouldSplit(tile))) {
         if (!node->isDivided()) {
             node->subdivide();   // onInit builds each child mesh before the split becomes visible
         }
@@ -82,7 +93,7 @@ void QuadtreeTile::updateLODRec(Node* node, const ChVector3d& cameraM, const Lod
                 updateLODRec(c, cameraM, lod);
             }
         }
-    } else if ((distance > mergeDist && !forced) || hidden) {
+    } else if (hidden || (!forced && lod.criterion->ShouldMerge(tile))) {
         if (node->isDivided()) {
             node->getType()->morphFromParent = false;   // back at full detail, no split ease
             node->merge();

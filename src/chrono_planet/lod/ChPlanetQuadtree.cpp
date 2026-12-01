@@ -21,6 +21,7 @@
 #include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/lod/QuadtreeTile.h"
 #include "chrono_planet/lod/SphericalCoordinates.h"
+#include "chrono_planet/lod/ChScreenSpaceLod.h"
 
 namespace chrono {
 namespace planet {
@@ -61,13 +62,14 @@ struct ChPlanetQuadtree::Impl {
     double m_radius;          // body radius
     double m_tile_size;       // root tile side, degrees
     int m_view_range;         // ring half-width in tiles at ground level
-    double m_split_tiles = 1.0;       // split distance, in widths of the tile
+    std::shared_ptr<const ChLodCriterion> m_criterion = chrono_types::make_shared<ChScreenSpaceLod>();  // when tiles split and merge
+    bool m_criterion_set = false;     // by the caller, with SetLodCriterion
     int m_min_zoom = 0;               // tiles above the horizon split to at least this zoom
     int m_max_zoom = 17;              // tiles never split past this zoom
 
     LodParams Lod() const {
         const double root_width = m_tile_size * CH_PI / 180.0 * m_radius;
-        return {m_split_tiles * root_width, kHorizonMarginM, m_radius, m_min_zoom, m_max_zoom};
+        return {m_criterion.get(), root_width, kHorizonMarginM, m_radius, m_min_zoom, m_max_zoom};
     }
     std::uint64_t m_seen_version = 0;  // latest filter change already in the tiles
     long long m_rebuilt = 0;           // tiles rebuilt for changes
@@ -171,10 +173,24 @@ long long ChPlanetQuadtree::GetNumRebuiltTiles() const {
     return m_impl->m_rebuilt;
 }
 
-void ChPlanetQuadtree::SetSplitDistance(double tile_widths) {
-    if (!(tile_widths > 0))
-        throw std::invalid_argument("ChPlanetQuadtree::SetSplitDistance: must be positive");
-    m_impl->m_split_tiles = tile_widths;
+void ChPlanetQuadtree::SetLodCriterion(std::shared_ptr<const ChLodCriterion> criterion) {
+    if (!criterion)
+        throw std::invalid_argument("ChPlanetQuadtree::SetLodCriterion: null criterion");
+    m_impl->m_criterion = std::move(criterion);
+    m_impl->m_criterion_set = true;
+}
+
+void ChPlanetQuadtree::SetViewport(double fov, int viewport_height, double max_pixels) {
+    if (!m_impl->m_criterion_set)
+        m_impl->m_criterion = chrono_types::make_shared<ChScreenSpaceLod>(fov, viewport_height, max_pixels);
+}
+
+bool ChPlanetQuadtree::HasDefaultLodCriterion() const {
+    return !m_impl->m_criterion_set;
+}
+
+std::shared_ptr<const ChLodCriterion> ChPlanetQuadtree::GetLodCriterion() const {
+    return m_impl->m_criterion;
 }
 
 void ChPlanetQuadtree::SetMinZoom(int zoom) {
@@ -195,10 +211,6 @@ void ChPlanetQuadtree::SetMaxZoom(int zoom) {
 
 int ChPlanetQuadtree::GetMaxZoom() const {
     return m_impl->m_max_zoom;
-}
-
-double ChPlanetQuadtree::GetSplitDistance() const {
-    return m_impl->m_split_tiles;
 }
 
 int ChPlanetQuadtree::GetNumRootTiles() const {

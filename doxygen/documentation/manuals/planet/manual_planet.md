@@ -205,10 +205,35 @@ surface simulation covers, and no more. The plane leaves the sphere by
 d^2 / 2R at a distance d from the origin: on the Moon 0.3 m at 1 km and 7 m at
 5 km. The planet is large in what is drawn, not in what the dynamics see.
 
-The quadtree refines a tile once the camera comes within one tile width of it
-(`ChPlanetQuadtree::SetSplitDistance`, in tile widths), and does not refine
-tiles below the camera's horizon. Raise the split distance for more detail at a
-distance, at the cost of more tiles. Call `Update` with the camera position
+When a tile splits into finer ones, and when those merge back, is decided by a
+`ChLodCriterion` set with `ChPlanetQuadtree::SetLodCriterion`:
+
+| Rule | A tile splits when |
+|---|---|
+| `ChScreenSpaceLod` | its vertices would be more than a number of pixels apart on screen (the default: 20) |
+| `ChDistanceLod` | the camera comes within a number of tile widths of it |
+| `ChReliefLod` | the relief it holds would cover more than a number of pixels on screen |
+| `ChRegionLod` | it overlaps a longitude/latitude rectangle, down to a level, wherever the camera is |
+| `ChMultiViewLod` | another rule would split it as seen from the camera or from any of several other viewpoints |
+| `ChAnyLod`, `ChAllLod` | any, or all, of several rules would split it |
+
+~~~{.cpp}
+// What the camera needs, and the landing site kept at zoom 14 from wherever it is seen.
+quadtree->SetLodCriterion(chrono_types::make_shared<ChAnyLod>(std::vector<std::shared_ptr<const ChLodCriterion>>{
+    chrono_types::make_shared<ChScreenSpaceLod>(fov, window_height, 20.0),
+    chrono_types::make_shared<ChRegionLod>(30.74, 20.18, 30.76, 20.20, 14)}));
+~~~
+
+The default rule counts pixels of a 1080-pixel-tall view with a 45 degree
+field of view until a renderer says otherwise with
+`ChPlanetQuadtree::SetViewport`. `ChPlanetVisualizationVSG` does, from its
+window and camera, each time they change, so the detail on screen holds when
+the window is resized; `SetLodPixels` on the plugin sets the pixel count, and
+`SetLodFromWindow(false)` stops it. A rule set with `SetLodCriterion` is never
+replaced. Derive from `ChLodCriterion` for a rule of your own: it is told the
+tile's level, extent, vertex spacing, elevation range and distance from the
+viewpoint. Whatever the rule, the quadtree does not refine tiles below the
+camera's horizon, nor past its maximum zoom. Call `Update` with the camera position
 whenever the view should follow it; splits are complete when it returns.
 
 

@@ -28,6 +28,7 @@
 
 #include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/ChPlanetSurface.h"
+#include "chrono_planet/lod/ChLodCriterion.h"
 #include "chrono_planet/lod/ChTileMesh.h"
 
 namespace chrono {
@@ -58,11 +59,19 @@ class CH_PLANET_API ChPlanetQuadtree {
     /// tiles, split and merge, and rebuild what a filter changed. Splits are complete before it returns.
     void Update(const ChVector3d& camera);
 
-    /// How close the camera must come to a tile, in widths of that tile, before the tile splits into four
-    /// finer ones (default: 1.0). Smaller values keep fewer, coarser tiles; each tile has up to 64 x 64
-    /// cells, so at 1.0 a tile's vertices are about 1/64 radian apart as seen from where it splits.
-    void SetSplitDistance(double tile_widths);
-    double GetSplitDistance() const;
+    /// Set the rule by which tiles split into finer ones and merge back (default: ChScreenSpaceLod, a tile splits
+    /// when the distance between its vertices would cover more than 20 pixels of a 1080-pixel view). See ChLodCriterion for the module's rules and for
+    /// writing one. It takes effect at the next Update. Throws std::invalid_argument if null.
+    void SetLodCriterion(std::shared_ptr<const ChLodCriterion> criterion);
+    std::shared_ptr<const ChLodCriterion> GetLodCriterion() const;
+
+    /// Tell the quadtree the view it is drawn in: the vertical field of view (radians) and the height of the
+    /// viewport (pixels). As long as no rule was set with SetLodCriterion, the default rule is then measured in
+    /// the pixels of that view: a tile splits when its vertices are more than `max_pixels` of them apart. A renderer calls this when its window or camera changes (ChPlanetVisualizationVSG
+    /// does); a rule set by the caller is left alone. Throws std::invalid_argument as ChScreenSpaceLod does.
+    void SetViewport(double fov, int viewport_height, double max_pixels = 20);
+    /// True as long as no rule was set with SetLodCriterion.
+    bool HasDefaultLodCriterion() const;
 
     /// Split every tile above the camera's horizon to at least this zoom (quadtree level below the root tiles),
     /// however far the camera is (default: 0). Root tiles have 2 x 2 cells and each zoom doubles that, up to

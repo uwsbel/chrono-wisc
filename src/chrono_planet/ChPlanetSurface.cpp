@@ -20,6 +20,7 @@
 
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/core/PlanetMath.h"
+#include "chrono_planet/filters/ChFilterChain.h"
 
 namespace chrono {
 namespace planet {

@@ -17,19 +17,10 @@
 #include <stdexcept>
 
 #include "chrono_planet/core/PlanetMath.h"
-#include "chrono_planet/procedural/ChRockEnrichment.h"
+#include "chrono_planet/procedural/ChEjectaEnrichment.h"
 
 namespace chrono {
 namespace planet {
-
-ChBedrockEnrichment::ChBedrockEnrichment(std::shared_ptr<const ChExposureField> bedrock, double share) : m_bedrock(std::move(bedrock)), m_share(share) {
-    if (!m_bedrock || !(share >= 0 && share <= 1))
-        throw std::invalid_argument("ChBedrockEnrichment: needs an exposure field and a share in [0, 1]");
-}
-
-double ChBedrockEnrichment::GetEnrichment(double lon_deg, double lat_deg) const {
-    return m_share * m_bedrock->GetExposureNear(lon_deg, lat_deg);
-}
 
 ChEjectaEnrichment::ChEjectaEnrichment(const ChPlanetBody& body, std::shared_ptr<const ChCraterLayer> craters, double min_diameter, double reach)
     : m_craters(std::move(craters)), m_min_diameter(min_diameter), m_reach(reach), m_m_per_deg(body.GetMetersPerDegree() / 1000.0 * 1000.0) {

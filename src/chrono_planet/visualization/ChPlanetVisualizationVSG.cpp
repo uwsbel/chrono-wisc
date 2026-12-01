@@ -104,6 +104,8 @@ void ChPlanetVisualizationVSG::SetShowGui(bool val) {
 void ChPlanetVisualizationVSG::OnBindAssets() {
     m_terrain_scene = vsg::Switch::create();
     m_vsys->GetVSGScene()->addChild(m_terrain_scene);
+    m_draws = std::make_unique<ChMeshDrawsVSG>(m_vsys, m_terrain_scene);
+    m_color_material = chrono_types::make_shared<ChVisualMaterial>();
 }
 
 void ChPlanetVisualizationVSG::OnRender() {
@@ -112,6 +114,19 @@ void ChPlanetVisualizationVSG::OnRender() {
     double lon, lat;
     m_site.ToLonLat(cam.x(), cam.y(), lon, lat);
     const double radius = m_site.GetRadius() + m_site.GetOriginElevation() + cam.z();
+
+    // The view the tiles are drawn in, so that the quadtree's default rule counts this window's pixels
+    if (m_lod_from_window && m_vsys->GetWindow()) {
+        const double fov = m_vsys->GetCameraAngleDeg() * CH_DEG_TO_RAD;
+        const double height = static_cast<double>(m_vsys->GetWindow()->extent2D().height);
+        if (height > 0 && (fov != m_lod_told[0] || height != m_lod_told[1] || m_lod_pixels != m_lod_told[2])) {
+            m_world->SetViewport(fov, static_cast<int>(height), m_lod_pixels);
+            m_lod_told[0] = fov;
+            m_lod_told[1] = height;
+            m_lod_told[2] = m_lod_pixels;
+        }
+    }
+
     m_world->Update(util::pointOnSphere(lon, lat, radius));
 
     SyncTiles();
@@ -119,6 +134,8 @@ void ChPlanetVisualizationVSG::OnRender() {
 
 void ChPlanetVisualizationVSG::SetVisible(bool val) {
     m_visible = val;
+    if (m_draws)
+        m_draws->SetVisible(val);
     if (m_terrain_scene)
         m_terrain_scene->setAllChildren(val);
 }
@@ -130,7 +147,8 @@ void ChPlanetVisualizationVSG::SyncTiles() {
         m_holes_changed = false;
         m_wireframe = m_wireframe_requested;
         m_coloring = coloring;
-        m_terrain_scene->children.clear();
+        m_draws->Clear();
+        m_draws->SetWireframe(m_wireframe);
         m_tiles.clear();
         m_mesh_version = ~0ull;
     }
@@ -147,16 +165,12 @@ void ChPlanetVisualizationVSG::SyncTiles() {
         live_ids.insert(mesh->id);
 
     // Drop tiles whose mesh is gone.
-    auto& children = m_terrain_scene->children;
     for (auto it = m_tiles.begin(); it != m_tiles.end();) {
         if (live_ids.count(it->first)) {
             ++it;
             continue;
         }
-        const auto node = it->second;
-        children.erase(std::remove_if(children.begin(), children.end(),
-                                      [&](const vsg::Switch::Child& c) { return c.node == node; }),
-                       children.end());
+        m_draws->Remove(it->second);
         it = m_tiles.erase(it);
     }
 
@@ -164,24 +178,20 @@ void ChPlanetVisualizationVSG::SyncTiles() {
     for (const ChTileMesh* mesh : live) {
         if (m_tiles.count(mesh->id))
             continue;
-        auto node = BuildTile(*mesh);
-        m_terrain_scene->addChild(m_visible, node);
-        m_tiles[mesh->id] = node;
+        // A tile wholly in a hole has no triangles left, and no draws
+        const auto trimesh = BuildTile(*mesh);
+        m_tiles[mesh->id] = m_draws->Add(*trimesh, {m_coloring ? m_color_material : m_material});
     }
 }
 
-vsg::ref_ptr<vsg::Node> ChPlanetVisualizationVSG::BuildTile(const ChTileMesh& mesh) const {
+std::shared_ptr<ChTriangleMeshConnected> ChPlanetVisualizationVSG::BuildTile(const ChTileMesh& mesh) const {
     const size_t n = mesh.vertexData.size() / ChTileMesh::kFloatsPerVertex;
 
     auto trimesh = chrono_types::make_shared<ChTriangleMeshConnected>();
     ChPlanetVisualMesh::AppendTile(mesh, m_site, *trimesh);
-
-    auto transform = vsg::MatrixTransform::create();
     if (!m_coloring) {
         CutSiteHoles(*trimesh, m_holes);
-        if (trimesh->GetIndicesVertices().empty())
-            return vsg::Group::create();  // a tile wholly in a hole
-        return m_vsys->GetVSGShapeBuilder()->CreateTrimeshPbrMatShape(trimesh, transform, {m_material}, true, m_wireframe);
+        return trimesh;
     }
 
     // Vertex colors by deformation depth, at this tile's relief spacing so coarse tiles stay plain.
@@ -196,9 +206,7 @@ vsg::ref_ptr<vsg::Node> ChPlanetVisualizationVSG::BuildTile(const ChTileMesh& me
         colors.push_back(depth > 1e-3 ? m_colormap->Get(depth, 0.0, m_color_range) : base);
     }
     CutSiteHoles(*trimesh, m_holes);
-    if (trimesh->GetIndicesVertices().empty())
-        return vsg::Group::create();
-    return m_vsys->GetVSGShapeBuilder()->CreateTrimeshColAvgShape(trimesh, transform, base, true, m_wireframe);
+    return trimesh;
 }
 
 }  // namespace planet

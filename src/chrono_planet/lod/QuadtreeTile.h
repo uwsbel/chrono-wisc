@@ -9,6 +9,7 @@
 #include <memory>
 #include <unordered_map>
 #include "chrono_planet/core/PlanetMath.h"
+#include "chrono_planet/lod/ChLodCriterion.h"
 #include "chrono_planet/lod/Quadtree.h"
 #include "chrono_planet/lod/TileMeshBuilder.h"
 #include "chrono_planet/lod/TileMetadata.h"
@@ -18,22 +19,15 @@ namespace planet {
 
 class ChPlanetSurface;
 
-// How eagerly the tree refines, shared by every root tile of a quadtree.
+// How the tree refines, shared by every root tile of a quadtree.
 struct LodParams {
-    double splitDistanceM0;   // split distance of a root tile (m); level L splits at this / 2^L
+    const ChLodCriterion* criterion;   // when a tile splits and merges
+    double rootWidthM;        // ground width of a root tile (m); a tile at level L is this / 2^L wide
     double horizonMarginM;    // assumed terrain depth below the camera and the tile for horizon tests (m)
     double sphereRadiusM;     // body radius (m)
     int minLevel = 0;         // tiles above the horizon split to at least this level
     int maxLevel = 17;        // tiles never split past this level
 };
-
-// Camera distance below which a tile at level splits.
-inline double lodSplitDistance(int level, const LodParams& p) {
-    if (level < 0) {
-        return p.sphereRadiusM;
-    }
-    return p.splitDistanceM0 / static_cast<double>(1 << std::min(level, 30));
-}
 
 // True when the whole tile is certainly below the camera's horizon: past the tangent points on a sphere
 // horizonMarginM below both the camera and the tile's lowest point.

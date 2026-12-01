@@ -32,6 +32,10 @@
 #include "chrono_planet/geometry/ChRockShape.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
+#include "chrono_planet/filters/ChFilterChain.h"
+#include "chrono_planet/filters/ChScaleFilter.h"
+#include "chrono_planet/filters/ChFunctionFilter.h"
+#include "chrono_planet/filters/ChRegionFilter.h"
 
 using namespace chrono;
 using namespace chrono::planet;

@@ -29,6 +29,7 @@
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/dem/ChGeoTiffStack.h"
+#include "chrono_planet/filters/ChFilterChain.h"
 
 namespace chrono {
 namespace planet {

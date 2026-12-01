@@ -68,6 +68,7 @@
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
+#include "chrono_planet/lod/ChDistanceLod.h"
 
 #include "chrono_vehicle/ChConfigVehicle.h"
 #include "chrono_vehicle/terrain/PlanetSCMTerrain.h"
@@ -103,7 +104,7 @@ const double terrain_range = 1500.0;
 // Terrain detail next to the rover. Below the NAC DTM's 5 m, the ground's relief is the Moon preset's
 // roughness, down to about 3 cm wavelengths; by default the quadtree stops at cells of about 6 cm (zoom 17),
 // which leaves the ground by the rover smooth. max_zoom 19 gives 1.5 cm cells, and a split distance of 2 (in
-// tile widths, ChPlanetQuadtree::SetSplitDistance) lets the cameras, 2 to 5 m from the ground, reach it.
+// tile widths, ChDistanceLod) lets the cameras, 2 to 5 m from the ground, reach it.
 const int max_zoom = 19;
 const double split_distance = 2.0;
 // Split tiles ease in over this long (s, ChPlanetVisualMesh::SetMorphTime). At a walking pace the tiles around
@@ -286,7 +287,7 @@ int main(int argc, char* argv[]) {
     auto deformation = chrono_types::make_shared<ChDeformationFilter>(site, scm_delta);
     auto drawn_surface = surface->CreateView(deformation);
     auto world = chrono_types::make_shared<ChPlanetQuadtree>(drawn_surface, view_range_tiles);
-    world->SetSplitDistance(split_distance);
+    world->SetLodCriterion(chrono_types::make_shared<ChDistanceLod>(split_distance));
     world->SetMaxZoom(max_zoom);
 
     // Multibody system

@@ -28,6 +28,7 @@
 #include "chrono_planet/procedural/ChCraterLayer.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
 #include "chrono_planet/procedural/ChRoughnessLayer.h"
+#include "chrono_planet/filters/ChFilterChain.h"
 
 namespace chrono {
 namespace planet {

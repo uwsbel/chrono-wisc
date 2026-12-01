@@ -70,6 +70,12 @@ source_group("core" FILES ${Chrono_PLANET_CORE_FILES})
 set(Chrono_PLANET_SAMPLERS_FILES
     samplers/ChElevationSampler.h
     samplers/ChElevationSampler.cpp
+    samplers/ChElevationFunction.h
+    samplers/ChElevationFunction.cpp
+    samplers/ChNoiseElevation.h
+    samplers/ChNoiseElevation.cpp
+    samplers/ChSamplerChain.h
+    samplers/ChSamplerChain.cpp
 )
 source_group("samplers" FILES ${Chrono_PLANET_SAMPLERS_FILES})
 
@@ -82,6 +88,23 @@ set(Chrono_PLANET_DEM_FILES
 source_group("dem" FILES ${Chrono_PLANET_DEM_FILES})
 
 set(Chrono_PLANET_LOD_FILES
+    lod/ChLodCriterion.h
+    lod/ChLodCriterion.cpp
+    lod/ChAllLod.h
+    lod/ChAllLod.cpp
+    lod/ChAnyLod.h
+    lod/ChAnyLod.cpp
+    lod/ChDistanceLod.h
+    lod/ChDistanceLod.cpp
+    lod/ChMultiViewLod.h
+    lod/ChMultiViewLod.cpp
+    lod/ChRegionLod.h
+    lod/ChRegionLod.cpp
+    lod/ChReliefLod.h
+    lod/ChReliefLod.cpp
+    lod/ChScreenSpaceLod.h
+    lod/ChScreenSpaceLod.cpp
+    lod/LodChecks.h
     lod/ChPlanetQuadtree.h
     lod/ChPlanetQuadtree.cpp
     lod/ChTileMesh.h
@@ -102,6 +125,16 @@ source_group("lod" FILES ${Chrono_PLANET_LOD_FILES})
 set(Chrono_PLANET_FILTERS_FILES
     filters/ChSurfaceFilter.h
     filters/ChSurfaceFilter.cpp
+    filters/ChClampFilter.h
+    filters/ChClampFilter.cpp
+    filters/ChFilterChain.h
+    filters/ChFilterChain.cpp
+    filters/ChFunctionFilter.h
+    filters/ChFunctionFilter.cpp
+    filters/ChRegionFilter.h
+    filters/ChRegionFilter.cpp
+    filters/ChScaleFilter.h
+    filters/ChScaleFilter.cpp
     filters/ChDeformationFilter.h
     filters/ChDeformationFilter.cpp
 )
@@ -123,7 +156,10 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChCraterLayer.h
     procedural/ChCraterLayer.cpp
     procedural/ChRockEnrichment.h
-    procedural/ChRockEnrichment.cpp
+    procedural/ChBedrockEnrichment.h
+    procedural/ChBedrockEnrichment.cpp
+    procedural/ChEjectaEnrichment.h
+    procedural/ChEjectaEnrichment.cpp
     procedural/ChRockField.h
     procedural/ChRockField.cpp
     procedural/ChRockLayer.h
@@ -217,6 +253,7 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         PATTERN "core" EXCLUDE
         PATTERN "GeoTIFFLoader.h" EXCLUDE
         PATTERN "FieldGrid.h" EXCLUDE
+        PATTERN "LodChecks.h" EXCLUDE
         PATTERN "CoordinateSystems.h" EXCLUDE
         PATTERN "Quadtree.h" EXCLUDE
         PATTERN "QuadtreeTile.h" EXCLUDE

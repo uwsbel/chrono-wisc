@@ -51,6 +51,7 @@
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
+#include "chrono_planet/lod/ChDistanceLod.h"
 
 #include "chrono_vehicle/terrain/PlanetTerrain.h"
 
@@ -79,8 +80,8 @@ const int zoom = 15;
 const double root_tile_deg = 15.0;
 const int view_range_tiles = 6;
 
-// The quadtree splits a tile once the camera is within this many tile widths of it (ChPlanetQuadtree::
-// SetSplitDistance). At the default of 1, suited to a rover's view, a tile's cells are about 1/64 radian apart
+// The quadtree splits a tile once the camera is within this many tile widths of it
+// (ChDistanceLod). At the default of 1, suited to a rover's view, a tile's cells are about 1/64 radian apart
 // as seen from the camera, some 19 pixels in this camera. For the fly-in the split distance is fly_split,
 // about 3 pixel cells, tapering back to 1 as the camera comes down from taper_start_height to taper_end_height.
 // Coarse tiles have fewer cells, so from orbit it also grows with the camera's height (height /
@@ -386,7 +387,7 @@ int main(int argc, char* argv[]) {
         camera_body->SetCoordsys(CameraAt(time, rover_target(), rover_heading()).GetCoordsys());
         if (step % frame_steps == 0) {
             const double height = camera_body->GetPos().z();
-            world->SetSplitDistance(SplitDistance(height));
+            world->SetLodCriterion(chrono_types::make_shared<ChDistanceLod>(SplitDistance(height)));
             // Changing a light restages the scene, so only while the Sun moves
             const float elevation = SunElevation(height);
             if (elevation != sun_elevation) {
