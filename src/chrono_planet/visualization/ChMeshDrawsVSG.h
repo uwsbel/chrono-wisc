@@ -53,7 +53,8 @@ class CH_PLANET_API ChMeshDrawsVSG {
     /// Draw a mesh in the system's frame, its faces with the materials their material indices pick (all with the
     /// first if it has none). Returns its draws, for Remove.
     /// A mesh with a color per vertex (ChTriangleMeshConnected::GetCoordsColors) is drawn in those colors, which
-    /// multiply its material's.
+    /// multiply its material's, and one with a texture coordinate per vertex (GetCoordsUV) takes its material's
+    /// textures by them.
     Draws Add(const ChTriangleMeshConnected& mesh, const std::vector<std::shared_ptr<ChVisualMaterial>>& materials);
 
     /// Stop drawing a mesh.

@@ -29,6 +29,30 @@
 #include "chrono_planet/ChPlanetTerrainFile.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
 
+/// A surface of a preset planet for a demo, shared by its physics and its renderer. With one path to a JSON terrain
+/// file (see ChPlanetTerrainFile.h), the surface that file describes. With raster paths, those form the elevation
+/// stack of the preset's surface. With none, the preset's own ground: its fallback and relief, no elevation data.
+/// Prints the reason and returns null if a file cannot be used.
+inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreatePresetSurface(const chrono::planet::ChPlanetPreset& preset,
+                                                                            const std::vector<chrono::planet::ChGeoTiffSource>& rasters,
+                                                                            int zoom,
+                                                                            double root_tile_deg = 15.0) {
+    using namespace chrono::planet;
+    std::shared_ptr<ChPlanetSurface> surface;
+    try {
+        const auto is_terrain_file = [](const std::string& path) { return path.size() > 5 && path.compare(path.size() - 5, 5, ".json") == 0; };
+        if (rasters.size() == 1 && is_terrain_file(rasters[0].path))
+            surface = ReadSurfaceJSON(rasters[0].path);
+        else
+            surface = preset.CreateSurface(rasters, zoom);
+        surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_deg));
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << std::endl;
+        return nullptr;
+    }
+    return surface;
+}
+
 /// The Moon surface a demo runs on, shared by its physics and its renderer.
 /// With one path to a JSON terrain file (see ChPlanetTerrainFile.h, and data/planet/moon/apollo17.json for an
 /// example), the surface that file describes, on any planet. With GeoTIFF paths, those form the DEM stack of a Moon

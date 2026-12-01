@@ -149,6 +149,15 @@ terrain" panel with a wireframe checkbox and tile counts:
   prefetch worker fed the rover's heading, per-wheel sinkage and soil forces in
   the overlay and in a CSV file, and a periodic rut summary. Pass
   `--bulldozing` to enable soil displacement.
+- `demo_PLANET_Mars_Curiosity`: the Curiosity rover on the Mars preset's
+  cratered, rocky ground under Mars gravity, on a rigid patch that follows it.
+  Pass a JSON terrain file or elevation rasters to drive on real terrain.
+- `demo_PLANET_Earth_HMMWV` (also needs `CH_ENABLE_MODULE_VEHICLE_MODELS`): an
+  HMMWV at the Mars Desert Research Station in Utah, on the shipped USGS
+  elevation model of the site under an aerial image of it, as the terrain file
+  `data/planet/earth/mdrs.json` describes. It drives itself on a slow weave;
+  `--keyboard` hands it to you, and `--procedural` uses the Earth preset's
+  rolling country instead.
 - `demo_PLANET_WheeledVehicle` (also needs `CH_ENABLE_MODULE_VEHICLE_MODELS`):
   an HMMWV with rigid tires driven from the keyboard under lunar gravity, using
   the standard Chrono::Vehicle visual system with the terrain plugin attached.

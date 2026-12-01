@@ -32,6 +32,7 @@
 
 #include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/ChSiteFrame.h"
+#include "chrono_planet/ChGroundImage.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/visualization/ChMeshDrawsVSG.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
@@ -59,6 +60,12 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
 
     /// Draw tiles as wireframe (default: false). Can be toggled at any time; the tiles in the scene are
     /// rebuilt on the next frame.
+    /// Drape an image of the ground over the terrain inside the rectangle it covers (see ChGroundImage): tiles that
+    /// reach into it are drawn with the image in place of the material's color, the others as before. One image,
+    /// stretched over its whole rectangle, so its detail is the rectangle's width over its pixels: enough from a
+    /// distance, soft under the wheels. Call before the first frame. Deformation coloring takes precedence.
+    void SetGroundImage(const ChGroundImage& image);
+
     void SetWireframe(bool val) { m_wireframe_requested = val; }
     bool GetWireframe() const { return m_wireframe_requested; }
 
@@ -141,6 +148,8 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     /// Draws the tiles. They all share the pipeline state of one material, so a new tile costs the upload of its
     /// vertices and no more.
     std::unique_ptr<ChMeshDrawsVSG> m_draws;
+    std::shared_ptr<ChVisualMaterial> m_image_material;                  ///< the terrain material with the ground image, if any
+    ChGroundImage m_image;                                               ///< where the image lies
     std::shared_ptr<ChVisualMaterial> m_color_material;                  ///< plain white, under the deformation colors
     std::unordered_map<std::uint64_t, ChMeshDrawsVSG::Draws> m_tiles;    ///< tiles in the scene, by mesh id
     unsigned long long m_mesh_version;          ///< world mesh set version last mirrored

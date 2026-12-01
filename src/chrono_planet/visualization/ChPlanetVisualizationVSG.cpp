@@ -101,6 +101,14 @@ void ChPlanetVisualizationVSG::SetShowGui(bool val) {
         m_gui->SetVisibility(val);
 }
 
+void ChPlanetVisualizationVSG::SetGroundImage(const ChGroundImage& image) {
+    m_image = image;
+    // The terrain's material, its color replaced by the image
+    m_image_material = chrono_types::make_shared<ChVisualMaterial>(*m_material);
+    m_image_material->SetDiffuseColor(ChColor(1.0f, 1.0f, 1.0f));
+    m_image_material->SetKdTexture(image.file);
+}
+
 void ChPlanetVisualizationVSG::OnBindAssets() {
     m_terrain_scene = vsg::Switch::create();
     m_vsys->GetVSGScene()->addChild(m_terrain_scene);
@@ -180,7 +188,8 @@ void ChPlanetVisualizationVSG::SyncTiles() {
             continue;
         // A tile wholly in a hole has no triangles left, and no draws
         const auto trimesh = BuildTile(*mesh);
-        m_tiles[mesh->id] = m_draws->Add(*trimesh, {m_coloring ? m_color_material : m_material});
+        const bool textured = m_image_material && !trimesh->GetCoordsUV().empty();
+        m_tiles[mesh->id] = m_draws->Add(*trimesh, {m_coloring ? m_color_material : textured ? m_image_material : m_material});
     }
 }
 
@@ -189,7 +198,23 @@ std::shared_ptr<ChTriangleMeshConnected> ChPlanetVisualizationVSG::BuildTile(con
 
     auto trimesh = chrono_types::make_shared<ChTriangleMeshConnected>();
     ChPlanetVisualMesh::AppendTile(mesh, m_site, *trimesh);
+    // Texture coordinates mark a tile for the ground image, and only that: none unless set below
+    trimesh->GetCoordsUV().clear();
     if (!m_coloring) {
+        // Where the ground image covers a tile, a texture coordinate per vertex, held to the image at its edges
+        if (m_image_material) {
+            std::vector<ChVector2d> uvs(n);
+            bool inside = false;
+            for (size_t i = 0; i < n; ++i) {
+                const float* v = &mesh.vertexData[i * ChTileMesh::kFloatsPerVertex];
+                const util::LonLat ll = util::lonLatOf(mesh.centerX + v[0], mesh.centerY + v[1], mesh.centerZ + v[2]);
+                inside = inside || m_image.Contains(ll.lon, ll.lat);
+                uvs[i] = ChVector2d(std::clamp((ll.lon - m_image.min_lon) / (m_image.max_lon - m_image.min_lon), 0.001, 0.999),
+                                    std::clamp((ll.lat - m_image.min_lat) / (m_image.max_lat - m_image.min_lat), 0.001, 0.999));
+            }
+            if (inside && trimesh->GetCoordsVertices().size() == n)
+                trimesh->GetCoordsUV() = std::move(uvs);
+        }
         CutSiteHoles(*trimesh, m_holes);
         return trimesh;
     }
@@ -202,7 +227,8 @@ std::shared_ptr<ChTriangleMeshConnected> ChPlanetVisualizationVSG::BuildTile(con
     for (size_t i = 0; i < n; ++i) {
         const float* v = &mesh.vertexData[i * ChTileMesh::kFloatsPerVertex];
         const util::LonLat ll = util::lonLatOf(mesh.centerX + v[0], mesh.centerY + v[1], mesh.centerZ + v[2]);
-        const double depth = -m_deformation->Apply(ll.lon, ll.lat, spacing, 0.0);
+        // The lowering alone: Apply would also pull the ground toward the heights the nodes carry
+        const double depth = -m_deformation->GetDelta(ll.lon, ll.lat, spacing);
         colors.push_back(depth > 1e-3 ? m_colormap->Get(depth, 0.0, m_color_range) : base);
     }
     CutSiteHoles(*trimesh, m_holes);

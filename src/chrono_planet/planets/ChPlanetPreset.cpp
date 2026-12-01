@@ -20,6 +20,8 @@
 #include "chrono/core/ChTypes.h"
 
 #include "chrono_planet/planets/ChPlanetPreset.h"
+#include "chrono_planet/planets/earth/ChEarth.h"
+#include "chrono_planet/planets/mars/ChMars.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
 #include "chrono_planet/filters/ChFilterChain.h"
 
@@ -39,7 +41,11 @@ struct Registry {
 Registry& GetRegistry() {
     static Registry registry;
     static std::once_flag once;
-    std::call_once(once, [] { registry.factories["Moon"] = [] { return chrono_types::make_shared<ChMoon>(); }; });
+    std::call_once(once, [] {
+        registry.factories["Earth"] = [] { return chrono_types::make_shared<ChEarth>(); };
+        registry.factories["Mars"] = [] { return chrono_types::make_shared<ChMars>(); };
+        registry.factories["Moon"] = [] { return chrono_types::make_shared<ChMoon>(); };
+    });
     return registry;
 }
 

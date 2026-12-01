@@ -9,11 +9,13 @@ set(DEMOS
     demo_PLANET_Flyover
     demo_PLANET_Viper_Rigid
     demo_PLANET_Viper_SCM
+    demo_PLANET_Mars_Curiosity
 )
 
 if(CH_ENABLE_MODULE_VEHICLE_MODELS)
     set(DEMOS ${DEMOS}
         demo_PLANET_WheeledVehicle
+        demo_PLANET_Earth_HMMWV
     )
 endif()
 

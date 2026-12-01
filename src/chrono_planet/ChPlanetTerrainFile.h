@@ -27,6 +27,7 @@
 #include "chrono_thirdparty/rapidjson/document.h"
 
 #include "chrono_planet/ChApiPlanet.h"
+#include "chrono_planet/ChGroundImage.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/planets/ChPlanetPreset.h"
 
@@ -60,6 +61,15 @@ namespace planet {
 /// Throws std::runtime_error if the file cannot be read, and std::invalid_argument, naming the entry, if its
 /// contents cannot be used.
 CH_PLANET_API std::shared_ptr<ChPlanetSurface> ReadSurfaceJSON(const std::string& filename);
+
+/// Read the image of the ground a terrain file names, if it names one:
+/// \code{.json}
+///   "Imagery": {"File": "site.jpg", "Min Longitude": -110.86, "Min Latitude": 38.36, "Max Longitude": -110.73, "Max Latitude": 38.46}
+/// \endcode
+/// Returns false, leaving `image` alone, if the file has no "Imagery". The image's path is relative to the terrain
+/// file. The image is for a renderer (ChPlanetVisualizationVSG::SetGroundImage) and plays no part in the surface.
+/// Throws as ReadSurfaceJSON does.
+CH_PLANET_API bool ReadGroundImageJSON(const std::string& filename, ChGroundImage& image);
 
 /// What a terrain file can name. Register a sampler or a filter type of your own under a name, and files can use it
 /// like the module's. Registration is thread-safe; do it before reading files that need it.

@@ -411,7 +411,7 @@ std::shared_ptr<ChPlanetSurface> ReadSurfaceJSON(const std::string& filename) {
     rapidjson::Document file;
     ReadFileJSON(filename, file);
     const std::string what = "'" + filename + "'";
-    ChPlanetTerrainFactory::CheckMembers(file, what, {"Name", "Preset", "Body", "Zoom", "Root Tile Size", "Sampler", "Fallback", "Filters"});
+    ChPlanetTerrainFactory::CheckMembers(file, what, {"Name", "Preset", "Body", "Zoom", "Root Tile Size", "Sampler", "Fallback", "Filters", "Imagery"});
 
     // The planet: a preset, or a body given in full
     std::shared_ptr<ChPlanetPreset> preset;
@@ -458,6 +458,28 @@ std::shared_ptr<ChPlanetSurface> ReadSurfaceJSON(const std::string& filename) {
     else if (preset)
         surface->SetFilterChain(preset->CreateFilterChain());
     return surface;
+}
+
+bool ReadGroundImageJSON(const std::string& filename, ChGroundImage& image) {
+    rapidjson::Document file;
+    ReadFileJSON(filename, file);
+    if (!file.IsObject() || !file.HasMember("Imagery"))
+        return false;
+    const std::string what = "'" + filename + "' imagery";
+    const Value& entry = file["Imagery"];
+    ChPlanetTerrainFactory::CheckMembers(entry, what, {"File", "Min Longitude", "Min Latitude", "Max Longitude", "Max Latitude"});
+    const size_t slash = filename.find_last_of("/\\");
+    const Context context{ChPlanetBody("", 1.0), nullptr, slash == std::string::npos ? std::string() : filename.substr(0, slash)};
+    ChGroundImage read;
+    read.file = context.Resolve(Require<std::string>(entry, what, "File"));
+    read.min_lon = Require<double>(entry, what, "Min Longitude");
+    read.min_lat = Require<double>(entry, what, "Min Latitude");
+    read.max_lon = Require<double>(entry, what, "Max Longitude");
+    read.max_lat = Require<double>(entry, what, "Max Latitude");
+    if (!(read.min_lon < read.max_lon) || !(read.min_lat < read.max_lat))
+        Fail(what, "the minimum longitude and latitude must be under the maximum");
+    image = read;
+    return true;
 }
 
 }  // namespace planet

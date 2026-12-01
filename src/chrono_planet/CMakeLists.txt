@@ -48,6 +48,7 @@ set(Chrono_PLANET_FILES
     ChLevelOfDetail.cpp
     ChPlanetBody.h
     ChPlanetBody.cpp
+    ChGroundImage.h
     ChPlanetSurface.h
     ChPlanetSurface.cpp
     ChPlanetTerrainFile.h
@@ -174,6 +175,10 @@ source_group("procedural" FILES ${Chrono_PLANET_PROCEDURAL_FILES})
 # Presets for particular bodies. They use only the public API above; nothing in the
 # core includes them.
 set(Chrono_PLANET_PLANETS_FILES
+    planets/earth/ChEarth.h
+    planets/earth/ChEarth.cpp
+    planets/mars/ChMars.h
+    planets/mars/ChMars.cpp
     planets/moon/ChMoon.h
     planets/moon/ChMoon.cpp
     planets/ChPlanetPreset.h

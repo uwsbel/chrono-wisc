@@ -462,6 +462,21 @@ auto my_data = moon.CreateSurface({ChGeoTiffSource{"my_site.tif", 0, 30}});  // 
 moon.AddDem({"my_site", "my_site.tif", 5, 30, "a site of mine"});       // or add them to the catalog
 ~~~
 
+`ChMars` and `ChEarth` are presets too, with procedural ground. Mars ships no
+elevation model. Earth ships one site: `ChEarth::DEM_MDRS`, USGS 3DEP at about
+10 m over 11 km around the Mars Desert Research Station in Utah, with the
+terrain file `data/planet/earth/mdrs.json`. For other places pass rasters of
+your own to `CreateSurface`, or add them with `AddDem`:
+
+| Preset | Body | Ground |
+|---|---|---|
+| `ChMars` | radius 3389.5 km, gravity 3.721 m/s^2 | craters with Martian depth and rim laws, simple under 7 km; a patchy 8% cover of rocks; regolith roughness |
+| `ChEarth` | radius 6371.0 km, gravity 9.80665 m/s^2 | rolling country: swells, hills from 1 km down to 8 m, ground roughness, a scatter of stones; no craters |
+
+The Mars numbers are sourced in `ChMars.cpp`. The Earth relief is not
+measured from terrain: its numbers were chosen to give hills a vehicle can
+drive.
+
 **A planet of your own.** Derive from `ChPlanetPreset`: implement `GetBody`,
 override `CreateFallback` and `CreateFilterChain`, and call `AddDem` in the
 constructor for each elevation model. `ChMoon.h` is the example. Register it
@@ -490,6 +505,19 @@ filter types are `Preset`, `Chain`, `Base Relief`, `Craters`, `Rocks`,
 class under the same names, capitalized and spaced. A misspelled entry or an
 unknown type is an error that names it. `data/planet/moon/apollo17.json` is an
 example, and the planet demos take a terrain file as their one argument.
+
+A terrain file can also name an image of the ground from above, for a
+renderer to drape over the terrain inside the rectangle it covers:
+
+~~~{.json}
+"Imagery": {"File": "site.jpg", "Min Longitude": -110.857, "Min Latitude": 38.3565, "Max Longitude": -110.727, "Max Latitude": 38.4565}
+~~~
+
+`ReadGroundImageJSON` reads it into a `ChGroundImage`, and
+`ChPlanetVisualizationVSG::SetGroundImage` draws it. The image is north up
+with pixels evenly spaced in longitude and latitude, and is one texture over
+the whole rectangle, so it is sharp from a distance and soft under the wheels.
+It plays no part in the surface or the physics.
 
 To make a type of your own usable in files, register a function that builds it
 from its entry:

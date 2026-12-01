@@ -65,6 +65,10 @@ ChMeshDrawsVSG::Draws ChMeshDrawsVSG::Add(const ChTriangleMeshConnected& mesh, c
     const bool by_face = face_materials.size() == faces.size();
     auto builder = m_vsys->GetVSGShapeBuilder();
 
+    // Texture coordinates, one per vertex if the mesh has them: Chrono's run up the image, VSG's down it
+    const auto& uvs = mesh.GetCoordsUV();
+    const bool textured = uvs.size() == vertices.size();
+    auto uv_of = [&](int vertex) { return textured ? vsg::vec2(static_cast<float>(uvs[vertex].x()), static_cast<float>(1.0 - uvs[vertex].y())) : vsg::vec2(0.0f, 1.0f); };
     const auto& vertex_colors = mesh.GetCoordsColors();
     const bool colored = vertex_colors.size() == vertices.size();
     auto color_of = [&](int vertex) { return colored ? vsg::vec4CH(vertex_colors[vertex]) : vsg::vec4{1.0f, 1.0f, 1.0f, 1.0f}; };
@@ -82,7 +86,7 @@ ChMeshDrawsVSG::Draws ChMeshDrawsVSG::Add(const ChTriangleMeshConnected& mesh, c
         for (size_t k = 0; k < n; ++k) {
             positions->set(k, vsg::vec3CH(vertices[k]));
             vertex_normals->set(k, vsg::vec3CH(normals[k]));
-            texcoords->set(k, vsg::vec2(0.0f, 1.0f));
+            texcoords->set(k, uv_of(static_cast<int>(k)));
             colors->set(k, color_of(static_cast<int>(k)));
         }
         auto indices = vsg::uintArray::create(3 * faces.size());
@@ -123,7 +127,7 @@ ChMeshDrawsVSG::Draws ChMeshDrawsVSG::Add(const ChTriangleMeshConnected& mesh, c
             for (int c = 0; c < 3; ++c, ++k) {
                 positions->set(k, vsg::vec3CH(vertices[face[c]]));
                 vertex_normals->set(k, vsg::vec3CH(smooth ? normals[face_normals[f][c]] : flat));
-                texcoords->set(k, vsg::vec2(0.0f, 1.0f));
+                texcoords->set(k, uv_of(face[c]));
                 colors->set(k, color_of(face[c]));
                 indices->set(k, static_cast<unsigned int>(k));
             }

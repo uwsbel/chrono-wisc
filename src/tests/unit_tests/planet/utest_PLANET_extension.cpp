@@ -19,6 +19,7 @@
 //
 // =============================================================================
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
@@ -30,6 +31,8 @@
 
 #include "chrono_planet/ChPlanetTerrainFile.h"
 #include "chrono_planet/geometry/ChRockShape.h"
+#include "chrono_planet/planets/earth/ChEarth.h"
+#include "chrono_planet/planets/mars/ChMars.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
 #include "chrono_planet/filters/ChFilterChain.h"
@@ -236,4 +239,71 @@ TEST(PlanetExtension, RastersInMemory) {
     ChRasterData wrong = plateau;
     wrong.values.pop_back();
     EXPECT_THROW(stack.AddSource(wrong, plateau_options), std::runtime_error);
+}
+
+// The planets the module ships are presets like any other: each builds a surface with its own body and relief, by
+// class or by name, and a grid of it equals its points.
+TEST(PlanetExtension, ShippedPlanets) {
+    for (const char* name : {"Earth", "Mars", "Moon"}) {
+        const auto planet = ChPlanetPreset::Create(name);
+        ASSERT_TRUE(planet) << name;
+        const auto surface = planet->CreateSurface();
+        EXPECT_EQ(surface->GetBody().GetName(), name);
+        EXPECT_GT(surface->GetBody().GetSurfaceGravity(), 1.0);
+        EXPECT_GT(surface->GetFilterChain()->GetNumFilters(), 0u);
+
+        // Relief at the scale a vehicle feels: not level, and the same from a grid as from points
+        const double step = 2.0 / surface->GetBody().GetMetersPerDegree();
+        const ChGeoGrid grid{12.3, -4.5, step, step, 32, step};
+        std::vector<double> heights;
+        surface->GetElevationGrid(grid, 15, heights);
+        double lowest = 1e30, highest = -1e30, worst = 0;
+        for (int j = 0; j < grid.n; ++j)
+            for (int i = 0; i < grid.n; ++i) {
+                const double h = heights[static_cast<size_t>(j) * grid.n + i];
+                ASSERT_TRUE(std::isfinite(h)) << name;
+                lowest = std::min(lowest, h);
+                highest = std::max(highest, h);
+                worst = std::max(worst, std::abs(h - surface->GetElevationAtZoom(grid.lon0 + i * step, grid.lat0 + j * step, 15, step)));
+            }
+        EXPECT_GT(highest - lowest, 0.05) << name;
+        EXPECT_LT(worst, 1e-6) << name;
+    }
+    EXPECT_DOUBLE_EQ(ChEarth().GetBody().GetRadius(), ChEarth::kRadius);
+    EXPECT_DOUBLE_EQ(ChMars().GetBody().GetSurfaceGravity(), ChMars::kGravity);
+    EXPECT_TRUE(ChMars().GetDems().empty());  // no elevation model is shipped for Mars
+    EXPECT_FALSE(ChEarth().CreateSurface()->FindFilter<ChCraterLayer>());
+    EXPECT_TRUE(ChMars().CreateSurface()->FindFilter<ChCraterLayer>());
+}
+
+// The shipped site on Earth: the terrain file of the Mars Desert Research Station stands on its elevation model, at
+// the station's height, with only fine relief added.
+TEST(PlanetExtension, MarsDesertResearchStation) {
+    const ChEarth earth;
+    if (!earth.IsDemAvailable(ChEarth::DEM_MDRS))
+        GTEST_SKIP() << "the shipped Earth DEM is not in " << earth.GetDataDir();
+    const auto site = ReadSurfaceJSON(earth.GetDataDir() + "mdrs.json");
+    EXPECT_EQ(site->GetBody().GetName(), "Earth");
+    const double lon = -110.7919, lat = 38.4064;
+    const auto data = site->GetDataElevation(lon, lat, 15);
+    ASSERT_TRUE(data.has_value());
+    EXPECT_NEAR(*data, 1373.0, 3.0);                           // the model's height at the station
+    EXPECT_NEAR(site->GetElevation(lon, lat), *data, 5.0);     // the filters add meters, not hills
+    EXPECT_FALSE(site->GetDataElevation(lon + 1.0, lat, 15));  // off the model: the level fallback
+    EXPECT_NEAR(site->GetElevation(lon + 1.0, lat), 1300.0, 5.0);
+}
+
+// A terrain file can name an image of the ground for a renderer; the surface is the same with or without it.
+TEST(PlanetExtension, GroundImageInATerrainFile) {
+    ChGroundImage image;
+    EXPECT_FALSE(ReadGroundImageJSON(WriteFile("plain.json", R"({"Preset": "Moon"})"), image));
+    const std::string path = WriteFile("pictured.json", R"({"Preset": "Moon",
+        "Imagery": {"File": "site.jpg", "Min Longitude": 30, "Min Latitude": 20, "Max Longitude": 31, "Max Latitude": 20.5}})");
+    ASSERT_TRUE(ReadGroundImageJSON(path, image));
+    EXPECT_EQ(image.file, ::testing::TempDir() + "site.jpg");  // beside the terrain file
+    EXPECT_TRUE(image.Contains(30.75, 20.19));
+    EXPECT_FALSE(image.Contains(31.5, 20.19));
+    EXPECT_TRUE(ReadSurfaceJSON(path));
+    EXPECT_THROW(ReadGroundImageJSON(WriteFile("upside.json", R"({"Preset": "Moon",
+        "Imagery": {"File": "site.jpg", "Min Longitude": 31, "Min Latitude": 20, "Max Longitude": 30, "Max Latitude": 20.5}})"), image), std::invalid_argument);
 }
