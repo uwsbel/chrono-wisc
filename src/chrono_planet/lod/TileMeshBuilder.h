@@ -10,7 +10,8 @@
 #include <optional>
 #include <vector>
 
-#include "chrono_planet/core/MathUtil.h"
+#include "chrono_planet/ChLevelOfDetail.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/lod/CoordinateSystems.h"
 #include "chrono_planet/lod/TileMetadata.h"
 
@@ -24,7 +25,7 @@ using Mesh = ChTileMesh;
 
 // Grid dimensions and the shared index buffer per level.
 struct CH_PLANET_API MeshTopology {
-    static constexpr int kMaxDivisions = 64;      // cells per side cap, == ChLevelOfDetail::kMaxDivisions
+    static constexpr int kMaxDivisions = ChLevelOfDetail::kMaxDivisions;   // cells per side cap
     static constexpr int kMaxDistinctLevel = 5;   // divisions() saturates here, deeper levels share its topology
 
     static int divisions(int level);   // cells per side, capped at kMaxDivisions
@@ -67,34 +68,34 @@ private:
         std::vector<double> positionsM, slopes;
     };
     struct GeometrySummary {
-        util::Vec3 centerM;
+        ChVector3d centerM;
         double minElevationM, maxElevationM;
     };
 
     [[nodiscard]] static FineGrid sampleFineGrid(const Boundary& bounds, int level, int divisions, const ChPlanetSurface& surface, std::vector<double>* cache);
     [[nodiscard]] static std::optional<ParentLattice> sampleParentLattice(const Boundary& bounds, int level, int divisions, const ChPlanetSurface& surface, std::vector<double>* cache);
     [[nodiscard]] static GeometrySummary summarizeGeometry(const std::vector<double>& positionsM, double sphereRadiusM);
-    [[nodiscard]] static double boundingRadiusM(const std::vector<double>& positionsM, const util::Vec3& centerM, double skirtDepthM);
+    [[nodiscard]] static double boundingRadiusM(const std::vector<double>& positionsM, const ChVector3d& centerM, double skirtDepthM);
     [[nodiscard]] static std::vector<float> packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
-                                                         const util::Vec3& centerM, double skirtDepthM);
+                                                         const ChVector3d& centerM, double skirtDepthM);
 
     // The normal's east/north components divided by its up component.
     struct Slope2 {
         double east, north;
     };
     struct VertexSample {
-        util::Vec3 positionRelativeM;
+        ChVector3d positionRelativeM;
         Slope2 slope;
         std::array<float, 2> tileUV;
-        util::Vec3 parentPositionRelativeM;
+        ChVector3d parentPositionRelativeM;
         Slope2 parentSlope;
     };
 
     [[nodiscard]] static std::vector<double> smoothNormals(const std::vector<double>& positionsM, int side);
-    [[nodiscard]] static Slope2 slopeAt(const util::Vec3& positionM, const util::Vec3& normal);
+    [[nodiscard]] static Slope2 slopeAt(const ChVector3d& positionM, const ChVector3d& normal);
     [[nodiscard]] static std::vector<double> slopesFor(const std::vector<double>& positionsM, int side);
     // Bilinear parent samples at a fine-grid vertex; absent parent uses fine samples.
-    [[nodiscard]] static util::Vec3 parentPositionAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column);
+    [[nodiscard]] static ChVector3d parentPositionAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column);
     [[nodiscard]] static Slope2 parentSlopeAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column);
     [[nodiscard]] static double parentComponentAt(const ParentLattice& parent, const std::vector<double>& samples, int componentsPerSample,
                                                   int row, int column, int component);

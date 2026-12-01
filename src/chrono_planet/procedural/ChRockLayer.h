@@ -26,8 +26,8 @@
 #include "chrono/core/ChQuaternion.h"
 
 #include "chrono_planet/ChPlanetBody.h"
-#include "chrono_planet/procedural/ChCraterLayer.h"
-#include "chrono_planet/procedural/ChExposureField.h"
+#include "chrono_planet/procedural/ChRockField.h"
+#include "chrono_planet/procedural/ChRockEnrichment.h"
 #include "chrono_planet/procedural/ChReliefLayer.h"
 
 namespace chrono {
@@ -35,18 +35,6 @@ namespace planet {
 
 /// @addtogroup planet_module
 /// @{
-
-/// One boulder placement, deterministic from its grid cell.
-struct CH_PLANET_API ChRockInstance {
-    std::uint64_t id = 0;                   ///< stable and unique per rock
-    double lonDeg = 0.0, latDeg = 0.0;      ///< center (degrees)
-    float radiusM = 0.f;                    ///< half the longest axis (m)
-    float yawRad = 0.f;                     ///< spin about the local up
-    float tiltRad = 0.f, tiltAzRad = 0.f;   ///< lean off vertical, and its azimuth
-    float buryFrac = 0.f;                   ///< fraction of the height below ground
-    std::uint16_t meshId = 0;               ///< shape index, for ChRockShape::Get
-    std::uint8_t sizeClass = 0;             ///< 0 = finest class
-};
 
 /// Boulders scattered over the body, a pure function of longitude and latitude.
 /// Rock counts follow the Golombek and Rapp (1997) model, where the cumulative fractional area
@@ -59,7 +47,7 @@ struct CH_PLANET_API ChRockInstance {
 /// given value, and each patch has the sizes of its own k, so a rocky patch holds the larger rocks too.
 ///
 /// The default parameters describe no rocks (k = 0).
-class CH_PLANET_API ChRockLayer : public ChReliefLayer {
+class CH_PLANET_API ChRockLayer : public ChReliefLayer, public ChRockField {
   public:
     struct Params {
         double coverage = 0;  ///< k, the cumulative fractional area covered by rocks (e.g. 0.02)
@@ -72,24 +60,22 @@ class CH_PLANET_API ChRockLayer : public ChReliefLayer {
         double coverage_spread = 1;
         double patch_size = 200;
         /// How much of the range from the poorest k to the richest the patches span by themselves, from the poorest
-        /// up: 1, the default, all of it. Less leaves the upper part to where bedrock shows or craters threw rocks
-        /// out, so the ground away from those is poor in rocks throughout.
+        /// up: 1, the default, all of it. Less leaves the upper part to the reasons in `enrichment`,
+        /// so the ground away from those is poor in rocks throughout.
         double patch_share = 1;
-        /// Where bedrock shows, if given: rocks break out of it, so with patchy cover (coverage_spread over 1) the
-        /// ground it says is bedrock is rockier, up to halfway from its patch's k to the richest.
-        std::shared_ptr<const ChExposureField> bedrock;
-        /// The craters that throw rocks out, if given. A crater that digs through the soil to rock under it leaves
-        /// blocks on its rim and round it, thickest at the rim and thinning outward, and they are broken down in
-        /// time: few are left round an old one. With patchy cover, the ground within `ejecta_reach` radii of the
-        /// center of a crater `ejecta_diameter` (m) across or more is rockier: up to the richest k at the rim of a
-        /// newly made one, falling to its patch's own at the reach, and to nothing for a crater whose `freshness`
-        /// is 0.7 or less. 0 for the diameter, the default: none.
-        /// After Watkins et al., "Boulder distributions around young, small lunar impact craters and implications
-        /// for regolith production rates and landing site safety", JGR Planets 124, 2019: the densest at the rim,
-        /// the larger within 2 to 4 radii, few left after some hundred million years. The shares are not theirs.
-        std::shared_ptr<const ChCraterLayer> craters;
-        double ejecta_diameter = 0;
-        double ejecta_reach = 3;
+        /// Reasons for the ground to be rockier in places, with patchy cover (coverage_spread over 1): each moves a
+        /// point its share of the way from the k it has so far to the richest, in the order given. The module has
+        /// bedrock showing (ChBedrockEnrichment) and blocks thrown out by craters (ChEjectaEnrichment).
+        std::vector<std::shared_ptr<const ChRockEnrichment>> enrichment;
+        /// The bed of regolith a rock sits in, which is the relief this layer adds: a mound `bed_rise` of the rock's
+        /// radius tall, at most `bed_max_rise` (m), reaching out to `bed_radius` radii (1 to 1.5) from its center.
+        double bed_rise = 0.12;
+        double bed_radius = 1.45;
+        double bed_max_rise = 0.30;
+        /// Least depth (m) a rock is buried to, so that ground dipping between samples shows no daylight under it.
+        double min_bury = 0.10;
+        /// Largest lean of a rock off vertical (rad). Most lean much less.
+        double max_tilt = 0.60;
         int seed = 0;  ///< varies the realization; 0 reproduces the reference field
     };
 
@@ -104,24 +90,18 @@ class CH_PLANET_API ChRockLayer : public ChReliefLayer {
     /// Largest diameter (m) of a class, 0 outside the range.
     double GetClassDiameter(int size_class) const;
     /// Largest radius (m) any rock can have.
-    double GetMaxRadius() const;
+    virtual double GetMaxRadius() const override;
     /// The cumulative fractional area k at a point. The same everywhere unless coverage_spread is over 1.
     double GetCoverage(double lon_deg, double lat_deg) const;
 
     /// Rocks with radius >= min_radius (m) whose centers lie in a longitude/latitude rectangle (degrees),
     /// half-open on the max edges so adjacent queries neither repeat nor drop a rock.
-    std::vector<ChRockInstance> Query(double min_lon,
-                                      double min_lat,
-                                      double max_lon,
-                                      double max_lat,
-                                      double min_radius) const;
-
-    /// A rock's yaw and lean, as a rotation in its local east-north-up frame.
-    static ChQuaterniond GetOrientation(const ChRockInstance& rock);
+    virtual std::vector<ChRockInstance> Query(double min_lon, double min_lat, double max_lon, double max_lat, double min_radius) const override;
 
     /// Height of the rock mesh origin above the ground once buried, for a mesh whose lowest point is
     /// `bottom_extent` below its origin and whose height is `total_height` (both m, after orientation).
-    static double GetCenterRise(const ChRockInstance& rock, double bottom_extent, double total_height);
+    /// The rock is buried by its own share of its height, and at least Params::min_bury.
+    virtual double GetCenterRise(const ChRockInstance& rock, double bottom_extent, double total_height) const override;
 
     /// Relief (m) of the rock beds at a point.
     virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;

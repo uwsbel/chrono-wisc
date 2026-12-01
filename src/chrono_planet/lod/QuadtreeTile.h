@@ -8,7 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <unordered_map>
-#include "chrono_planet/core/MathUtil.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/lod/Quadtree.h"
 #include "chrono_planet/lod/TileMeshBuilder.h"
 #include "chrono_planet/lod/TileMetadata.h"
@@ -62,7 +62,7 @@ public:
     QuadtreeTile& operator=(const QuadtreeTile&) = delete;
 
     // One LOD step: split (building children synchronously) or merge at the camera position in meters.
-    void updateLOD(const util::Vec3& cameraM, const LodParams& lod);
+    void updateLOD(const ChVector3d& cameraM, const LodParams& lod);
 
     // Every node's mesh, divided nodes included.
     const std::unordered_map<const Node*, Mesh>& getMeshes() const { return meshes_; }
@@ -78,9 +78,9 @@ public:
     [[nodiscard]] double getElevation(Position pos, int zoomLevel) const;
 
 private:
-    void updateLODRec(Node* node, const util::Vec3& cameraM, const LodParams& lod);
+    void updateLODRec(Node* node, const ChVector3d& cameraM, const LodParams& lod);
     // Camera distance to the node's elevation shell, and whether the node is below the camera's horizon.
-    double distanceTo(const Node* node, const util::Vec3& cameraM, bool& hidden, const LodParams& lod) const;
+    double distanceTo(const Node* node, const ChVector3d& cameraM, bool& hidden, const LodParams& lod) const;
     int invalidateRec(Node* node, double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg);
     void buildMesh(Node* node);                                   // ensures the node has a mesh and metadata
     void rebuildMesh(Node* node);                                 // rebuilds after a change, reusing the node's height cache

@@ -112,7 +112,7 @@ const double split_distance = 2.0;
 const double morph_time = 0.2;
 
 // Physics
-const double gravity = moon::kGravity;
+const double gravity = ChMoon::kGravity;
 // A 2 ms step and 50 solver iterations run the rover in real time. Over a 20 s drive, they keep it within 2 cm of
 // its path at 1 ms and 150 iterations, and its ruts within a millimeter of their depth; SCM's CPU and GPU ray casts
 // alone differ by 20 cm over that drive.

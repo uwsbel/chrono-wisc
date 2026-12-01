@@ -29,7 +29,6 @@
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/samplers/ChElevationSampler.h"
-#include "chrono_planet/dem/ChGeoTiffStack.h"
 #include "chrono_planet/filters/ChSurfaceFilter.h"
 
 namespace chrono {
@@ -46,7 +45,7 @@ namespace planet {
 /// Samplers (ChElevationSampler) produce heights: a GeoTIFF stack, a chain of samplers, or your own.
 /// Filters (ChSurfaceFilter) transform them: procedural relief layers add craters, rocks and roughness;
 /// other filters scale, clamp or reshape, everywhere or within a region; your own filters plug in the
-/// same way. Presets provide ready-made chains (for example moon::FilterChain()).
+/// same way. Presets provide ready-made chains (ChPlanetPreset::CreateFilterChain).
 ///
 /// Everything is a pure function of longitude, latitude and level of detail, so a quadtree renderer
 /// (ChPlanetQuadtree) and a physics terrain (vehicle::PlanetTerrain, vehicle::PlanetSCMTerrain) built on
@@ -59,11 +58,14 @@ namespace planet {
 /// A minimal setup for any body:
 /// \code
 /// ChPlanetBody body("Mars", 3389500.0, 3.721);
+/// auto rasters = chrono_types::make_shared<ChGeoTiffStack>(body);
+/// rasters->AddSource({"mola_global.tif", 0, 4});
+/// rasters->AddSource({"hirise_site.tif", 5, 30});
 /// auto surface = chrono_types::make_shared<ChPlanetSurface>(body);
-/// surface->AddGeoTiff({"mola_global.tif", 0, 4});
-/// surface->AddGeoTiff({"hirise_site.tif", 5, 30});
+/// surface->SetSampler(rasters);
 /// \endcode
-/// Presets for particular bodies live under chrono_planet/planets (for example planets/moon/ChMoon.h).
+/// A preset planet (ChPlanetPreset, for example ChMoon) builds a surface in one call, and a terrain file
+/// (ChPlanetTerrainFile.h) describes one without code.
 class CH_PLANET_API ChPlanetSurface {
   public:
     /// Construct a flat surface on the given body, sampled for physics at the given zoom.
@@ -82,13 +84,6 @@ class CH_PLANET_API ChPlanetSurface {
     void SetSampler(std::shared_ptr<ChElevationSampler> sampler) { m_sampler = sampler; }
     std::shared_ptr<ChElevationSampler> GetSampler() const { return m_sampler; }
 
-    /// Load a raster into the surface's GeoTIFF stack, creating the stack as the sampler on first use.
-    /// Throws std::runtime_error if the file cannot be used, and std::logic_error if a different kind
-    /// of sampler was set (put a ChGeoTiffStack in a ChSamplerChain to combine them).
-    void AddGeoTiff(const ChGeoTiffSource& source);
-
-    /// The GeoTIFF stack, or null if the sampler is not one.
-    std::shared_ptr<ChGeoTiffStack> GetGeoTiffStack() const;
 
     /// Set the sampler consulted where the main sampler has no data (null: height 0).
     /// It should cover every point; where it has no data either, the height is 0.

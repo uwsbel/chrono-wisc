@@ -19,6 +19,7 @@ ready-made example of doing exactly that.
 | Class | Role |
 |---|---|
 | `ChPlanetBody` | Name, reference radius, surface gravity and geographic coordinate system of a body. |
+| `ChPlanetPreset` | A ready-made planet: body, fallback, relief and a catalog of elevation models. `ChMoon` is one. |
 | `ChPlanetSurface` | The terrain: a sampler, a fallback where it has no data, and a filter chain. |
 | `ChElevationSampler` | A sampler: anything that answers height at a longitude, latitude and zoom. |
 | `ChGeoTiffStack` | The usual sampler: GDAL rasters, each serving a range of zooms. |
@@ -79,9 +80,11 @@ or an authority code such as `IAU_2015:30100` when your PROJ database has it.
 **2. Add elevation data.**
 
 ~~~{.cpp}
+auto rasters = chrono_types::make_shared<ChGeoTiffStack>(body);
+rasters->AddSource({"europa_global.tif", 0, 4});   // base: a whole-body DEM (min_zoom 0)
+rasters->AddSource({"europa_site.tif", 5, 30});    // overlay: a regional DEM (min_zoom over 0)
 auto surface = chrono_types::make_shared<ChPlanetSurface>(body);
-surface->AddGeoTiff({"europa_global.tif", 0, 4});   // base: a whole-body DEM (min_zoom 0)
-surface->AddGeoTiff({"europa_site.tif", 5, 30});    // overlay: a regional DEM (min_zoom over 0)
+surface->SetSampler(rasters);
 ~~~
 
 A raster with `min_zoom` 0 is a *base*: it covers the whole body. With several
@@ -89,11 +92,12 @@ bases, a query's zoom picks one, the one whose zoom range holds it, so a coarse
 global model can serve distant tiles and a finer one the nearer. Every other
 raster is an *overlay*: wherever a query meets it, it is laid over the base, in
 the order the overlays were added (add the coarser first), and it fades into
-what is under it over 500 m of ground at its edges and holes
-(`ChGeoTiffSource::feather_m`). Which overlays a point gets depends on where it
+what is under it over `ChGeoTiffSource::feather_m` of ground (500 m by
+default) at its edges and holes. Which overlays a point gets depends on where it
 is and not on the zoom asked, so tiles of different zooms meet on one ground.
-`AddGeoTiff` throws `std::runtime_error` with the reason if a file cannot be
-used.
+`AddSource` throws `std::runtime_error` with the reason if a file cannot be
+used. A height map held in memory (`ChRasterData`: a grid of values and where
+its pixels are) is added the same way and blends like a file.
 
 Rasters are read through GDAL, so GeoTIFF, PDS, ISIS cubes and the other GDAL
 formats all work. `ChGeoTiffSource` describes how to read the values:
@@ -136,8 +140,8 @@ layers, which add them procedurally. Every layer's default parameters describe
 *no* relief, so nothing appears until you configure it:
 
 ~~~{.cpp}
-ChCraterLayer::Params craters = moon::CraterParams();  // start from a calibrated set
-craters.complex_diameter_km = 15.0 * moon::kGravity / body.GetSurfaceGravity();  // ~1/g scaling
+ChCraterLayer::Params craters = ChMoon::CraterParams();  // start from a calibrated set
+craters.complex_diameter_km = 15.0 * ChMoon::kGravity / body.GetSurfaceGravity();  // ~1/g scaling
 surface->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, craters));
 
 ChRockLayer::Params rocks;
@@ -148,8 +152,8 @@ surface->AddFilter(chrono_types::make_shared<ChRockLayer>(body, rocks));
 | Layer | What it adds | Key parameters |
 |---|---|---|
 | `ChBaseReliefLayer` | Broad swell over the whole body | `frequency`, `amplitude` |
-| `ChCraterLayer` | Impact craters with rims, ejecta and central peaks | size classes and densities, depth and rim laws, simple-to-complex transition |
-| `ChRockLayer` | The regolith beds boulders sit in; `Query` returns the boulders | `coverage` (k), Golombek-Rapp `qa`, `qb`, size bins |
+| `ChCraterLayer` | Impact craters with rims, ejecta and central peaks | size classes and densities, depth and rim laws, simple-to-complex transition, central peak ratios |
+| `ChRockLayer` | The regolith beds boulders sit in; `Query` returns the boulders | `coverage` (k), Golombek-Rapp `qa`, `qb`, size bins, bed size, `min_bury`, `max_tilt` |
 | `ChRoughnessLayer` | Multi-octave micro-roughness, clods and pits | `slope_rms`, `fine_boost`, wavelengths |
 
 Other filters reshape the terrain:
@@ -164,7 +168,7 @@ Other filters reshape the terrain:
 
 ~~~{.cpp}
 // Start from the Moon's calibrated chain, then flatten a landing pad and exaggerate the result.
-auto chain = moon::FilterChain();
+auto chain = ChMoon().CreateFilterChain();
 auto flat = chrono_types::make_shared<ChFunctionFilter>([](double, double, double, double) { return -2230.0; });
 chain->AddFilter(chrono_types::make_shared<ChRegionFilter>(flat, 30.74, 20.18, 30.76, 20.20, 0.005));
 chain->AddFilter(chrono_types::make_shared<ChScaleFilter>(2.0));
@@ -215,7 +219,7 @@ evaluate them independently. A `ChDeformationFilter` is the exception: it holds
 height changes on a grid in a site frame, set while the simulation runs, and it
 reports each change so the quadtree rebuilds the tiles fine enough to show it.
 Coarse tiles never see it: the changes fade out between two and four grid
-spacings of mesh resolution.
+spacings of mesh resolution (`SetFadeSpacings`).
 
 Keep it out of the surface physics samples. A soil model takes its undisturbed
 ground from the surface, and would count its own ruts twice. Instead, draw a
@@ -297,7 +301,7 @@ Each folder of `src/chrono_planet` holds one concern:
 
 | Folder | Concern |
 |---|---|
-| `core/` | Internal math, noise, hashing and threading |
+| `core/` | Internal helpers: one header of shared math and lattice hashing, and Perlin noise |
 | `samplers/` | The sampler interface and generic samplers |
 | `dem/` | GeoTIFF stacks (GDAL stays inside this folder's sources) |
 | `filters/` | The filter interface, filter chains, general filters, deformation |
@@ -305,14 +309,14 @@ Each folder of `src/chrono_planet` holds one concern:
 | `procedural/` | Relief layers and their internal field helpers |
 | `geometry/` | Rock shape meshes, for rendering and collision |
 | `lod/` | The quadtree and tile mesh building; `ChPlanetQuadtree.h` and `ChTileMesh.h` are its public face |
-| `planets/` | Body presets, built only on the public API; the Moon's is split into terrain (`ChMoon.h`) and DEM resources (`ChMoonDem.h`) |
+| `planets/` | Preset planets, built only on the public API: the base class `ChPlanetPreset` and the Moon (`moon/ChMoon.h`) |
 | `visualization/` | The VSG plugins (terrain, and meshes that change from frame to frame), in their own library |
 
 `core/` depends on nothing else in the module. `samplers/` and `filters/` hold
 interfaces, with the body, site frame and grid of the top level as their
 vocabulary; `dem/` implements a sampler. The surface, at the top level, puts
-them together: it includes `samplers/`, `filters/` and, for the `AddGeoTiff`
-shortcut, `dem/`. `procedural/` and `geometry/` implement filters and never
+them together: it includes `samplers/` and `filters/` and names no
+implementation of either. `procedural/` and `geometry/` implement filters and never
 include the surface; `lod/`, `planets/` and `visualization/` are built on it.
 
 The terrain model never includes rendering code: the surface knows zoom
@@ -391,32 +395,86 @@ should fade out features smaller than a few `spacing`s. Override `AddToGrid`
 for speed; it must match `GetHeight` to rounding.
 
 **Finding filters.** `ChPlanetSurface::FindFilter<T>()` returns the first
-filter of a type, for example to query boulders from the surface's `ChRockLayer`.
+filter of a type, looking inside chains and filters that wrap others (a filter
+of your own that wraps others lists them in `GetChildren`). Ask for an
+interface where there is one: `FindFilter<ChRockField>()` finds whatever places
+rocks, the module's `ChRockLayer` or a field of your own.
+
+**Your own rocks.** Derive from `ChRockField` to place rocks your own way, and
+add shapes to a `ChRockShapeLibrary` (start from a copy of
+`ChRockShapeLibrary::GetDefault()`, or from an empty one) to give them meshes of
+your own. Derive from `ChRockEnrichment` to make a `ChRockLayer` rockier where
+you say, and list it in `ChRockLayer::Params::enrichment`.
 
 
-# Presets {#planet_presets}
+# Presets and terrain files {#planet_presets}
 
-Presets live in `chrono_planet/planets` and use only the public API.
+**Preset planets.** A preset is an object derived from `ChPlanetPreset`: it
+gives the planet's body, the ground where no data covers it, the relief to add,
+and a catalog of elevation models by name. `CreateSurface` builds an ordinary
+surface from those. Code that should run on any planet takes a
+`const ChPlanetPreset&`.
 
-- `chrono::planet::moon`: radius 1737.4 km, gravity 1.62 m/s^2, crater
-  classes from 80 km down to 1.25 m with the Pike (1977) lunar depth and rim
-  laws, a 2% boulder cover, regolith roughness, and meter-scale fallback noise.
-  `moon::FilterChain()` returns the preset chain. LOLA elevation models are
-  resources selected with the `moon::Dem` enum:
+`ChMoon` is the module's preset: radius 1737.4 km, gravity 1.62 m/s^2, crater
+classes from 80 km down to 1.25 m with the Pike (1977) lunar depth and rim
+laws, a 2% boulder cover, regolith roughness, and meter-scale fallback noise.
+Its catalog holds LOLA elevation models, looked up in `data/planet/moon` (see
+the README there):
 
-  | `moon::Dem` | Model | Zooms | Shipped |
-  |---|---|---|---|
-  | `GLOBAL_LOW_RES` | global, 4 px/deg (~7.6 km) | 0-2 | yes |
-  | `GLOBAL` | global, 64 px/deg (~474 m) | 0-4 | no, 480 MB |
-  | `APOLLO17_LANDING_SITE` | Apollo 17 region, 1024 px/deg (~30 m) | 5-30 | yes |
+| Name | Model | Zooms | Shipped |
+|---|---|---|---|
+| `ChMoon::DEM_GLOBAL_LOW_RES` | global, 4 px/deg (~7.6 km) | 0-2 | yes |
+| `ChMoon::DEM_GLOBAL` | global, 64 px/deg (~474 m) | 0-4 | no, 480 MB |
+| `ChMoon::DEM_APOLLO17_LANDING_SITE` | Apollo 17 region, 1024 px/deg (~30 m) | 5-30 | yes |
+| `ChMoon::DEM_APOLLO17_SLDEM2015` | SLDEM2015 around Apollo 17, 512 px/deg (~59 m) | 5-7 | no, 100 MB |
+| `ChMoon::DEM_APOLLO17_NAC_DTM` | LROC NAC DTM of Taurus-Littrow, 5 m/px | 8-30 | no, 463 MB |
 
-  ~~~{.cpp}
-  auto surface = moon::CreateSurface({moon::Dem::GLOBAL_LOW_RES, moon::Dem::APOLLO17_LANDING_SITE});
-  moon::AddDem(*other_surface, moon::Dem::GLOBAL);  // once ldem_64_fixed.tif is installed
-  ~~~
+~~~{.cpp}
+ChMoon moon;
+auto surface = moon.CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE});
+auto no_data = moon.CreateSurface();                                    // fallback and relief only
+auto my_data = moon.CreateSurface({ChGeoTiffSource{"my_site.tif", 0, 30}});  // rasters of your own
+moon.AddDem({"my_site", "my_site.tif", 5, 30, "a site of mine"});       // or add them to the catalog
+~~~
 
-  Resources live in `data/planet/moon` (see its README). `moon::CreateSurface`
-  also accepts any `ChGeoTiffSource` list, or none.
+**A planet of your own.** Derive from `ChPlanetPreset`: implement `GetBody`,
+override `CreateFallback` and `CreateFilterChain`, and call `AddDem` in the
+constructor for each elevation model. `ChMoon.h` is the example. Register it
+with `ChPlanetPreset::Register("Name", ...)` to make it available to terrain
+files by name.
+
+**Terrain files.** `ReadSurfaceJSON` (in `ChPlanetTerrainFile.h`) builds a
+surface from a JSON file, so a terrain can be changed without recompiling:
+
+~~~{.json}
+{
+    "Preset": "Moon",
+    "Zoom": 15,
+    "Sampler": {"Type": "Rasters", "Sources": [{"Dem": "global_low_res"}, {"File": "my_site.tif", "Min Zoom": 5}]},
+    "Filters": [{"Type": "Preset"}, {"Type": "Roughness", "Slope RMS": 0.03}]
+}
+~~~
+
+A file names a preset or gives a `"Body"` (name, radius, gravity). With a
+preset, `"Fallback"` and `"Filters"` default to the preset's; giving
+`"Filters"` replaces its chain, and `{"Type": "Preset"}` puts that chain back
+at that place in the list. File paths are relative to the terrain file. The
+module's sampler types are `Rasters`, `Noise`, `Constant` and `Chain`; its
+filter types are `Preset`, `Chain`, `Base Relief`, `Craters`, `Rocks`,
+`Roughness`, `Scale`, `Clamp` and `Region`. Each takes the parameters of its
+class under the same names, capitalized and spaced. A misspelled entry or an
+unknown type is an error that names it. `data/planet/moon/apollo17.json` is an
+example, and the planet demos take a terrain file as their one argument.
+
+To make a type of your own usable in files, register a function that builds it
+from its entry:
+
+~~~{.cpp}
+ChPlanetTerrainFactory::RegisterFilter("Dunes", [](const rapidjson::Value& entry, const ChPlanetTerrainFactory::Context& context) {
+    ChPlanetTerrainFactory::CheckMembers(entry, "filter \"Dunes\"", {"Height"});
+    return chrono_types::make_shared<MyDuneLayer>(context.body, entry["Height"].GetDouble());
+});
+~~~
 
 
 # Known limitations {#planet_limitations}

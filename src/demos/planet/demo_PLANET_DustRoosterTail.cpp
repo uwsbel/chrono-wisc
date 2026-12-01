@@ -153,10 +153,10 @@ int main(int argc, char* argv[]) {
     // A wheel rolling along +x about the +y axis turns at a positive rate; slip makes the rim outrun the ground.
     const double omega = speed / (wheel_radius * (1 - slip));
     std::cout << "Wheel speed " << speed << " m/s, slip " << slip << ", rim speed " << omega * wheel_radius << " m/s: grains leaving at the rim speed straight up would rise "
-              << std::pow(omega * wheel_radius, 2) / (2 * moon::kGravity) << " m" << std::endl;
+              << std::pow(omega * wheel_radius, 2) / (2 * ChMoon::kGravity) << " m" << std::endl;
 
     ChSystemNSC sys;
-    sys.SetGravitationalAcceleration(ChVector3d(0, 0, -moon::kGravity));
+    sys.SetGravitationalAcceleration(ChVector3d(0, 0, -ChMoon::kGravity));
 
     // Level ground, its top at z = 0
     auto ground = chrono_types::make_shared<ChBody>();
@@ -186,7 +186,7 @@ int main(int argc, char* argv[]) {
 
     // Dust over level ground, on a grid reaching back along the trail
     ChDustField::Params params;
-    params.gravity = moon::kGravity;
+    params.gravity = ChMoon::kGravity;
     ChDustField dust(params, [](double, double) { return 0.0; });
     ChDustField::GridSpec spec;
     spec.voxel = 0.06;

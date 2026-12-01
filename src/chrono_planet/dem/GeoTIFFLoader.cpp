@@ -31,6 +31,25 @@ bool datasetSRS(GDALDataset* ds, OGRSpatialReference& srs) {
 
 }  // namespace
 
+void GeoTIFFLoader::assign(int width, int height, std::vector<double> values, const std::array<double, 6>& geoTransform, const std::string& srs) {
+    if (width < 2 || height < 2 || values.size() != static_cast<std::size_t>(width) * height) {
+        throw std::runtime_error("a raster in memory needs at least 2 x 2 pixels and width * height values");
+    }
+    GeoTIFFLoader loaded;
+    loaded.width_ = width;
+    loaded.height_ = height;
+    loaded.elevation_ = std::move(values);
+    loaded.geoTransform_ = geoTransform;
+    if (!srs.empty()) {
+        if (loaded.srs_.SetFromUserInput(srs.c_str()) != OGRERR_NONE) {
+            throw std::runtime_error("cannot parse the coordinate system of a raster in memory: " + srs);
+        }
+        loaded.srs_.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        loaded.hasSrs_ = true;
+    }
+    *this = std::move(loaded);
+}
+
 void GeoTIFFLoader::load(const std::string& filename, int bandIndex) {
     GDALAllRegister();
     std::unique_ptr<GDALDataset, decltype(&GDALClose)> ds(

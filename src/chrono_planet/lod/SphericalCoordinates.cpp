@@ -4,7 +4,7 @@
 #include <cmath>
 
 #include "chrono_planet/ChPlanetSurface.h"
-#include "chrono_planet/core/Parallel.h"
+#include "chrono_planet/core/PlanetMath.h"
 
 namespace chrono {
 namespace planet {
@@ -34,16 +34,16 @@ std::array<Spherical::Boundary, 4> SphericalTraits::getChildBounds(const Boundar
              clampAtPoles({wrapLongitude(b.centerLonDeg - hw), b.centerLatDeg - hh, hw, hh})}};
 }
 
-double SphericalTraits::distanceToBounds(const Boundary& b, const util::Vec3& cameraM,
+double SphericalTraits::distanceToBounds(const Boundary& b, const ChVector3d& cameraM,
                                                      double minElev, double maxElev, double sphereRadiusM) {
     // Clamp lon/lat to the rectangle and radius to the elevation range, then take the chord.
-    const util::LonLat cam = util::lonLatOf(cameraM.x, cameraM.y, cameraM.z);
-    const double camR = util::radiusOf(cameraM.x, cameraM.y, cameraM.z);
+    const util::LonLat cam = util::lonLatOf(cameraM.x(), cameraM.y(), cameraM.z());
+    const double camR = cameraM.Length();
     const double elev = std::clamp(camR - sphereRadiusM, std::min(minElev, maxElev), std::max(minElev, maxElev));
     const double lat = std::clamp(cam.lat, b.centerLatDeg - b.halfHeightDeg, b.centerLatDeg + b.halfHeightDeg);
     const double lon = wrapLongitude(b.centerLonDeg + std::clamp(wrapLongitude(cam.lon - b.centerLonDeg), -b.halfWidthDeg, b.halfWidthDeg));
-    const util::Vec3 surf = util::pointOnSphere(lon, lat, sphereRadiusM + elev);
-    return util::length(cameraM - surf);
+    const ChVector3d surf = util::pointOnSphere(lon, lat, sphereRadiusM + elev);
+    return (cameraM - surf).Length();
 }
 
 std::vector<double> SphericalTraits::elevationGrid(const Boundary& b, int divisions, const ChPlanetSurface& surface,
@@ -101,10 +101,9 @@ std::vector<double> SphericalTraits::cartesianGrid(const Boundary& b, int divisi
     }
 
     const double radiusM = surface.GetBody().GetRadius();
-    const bool par = util::parallelGrid(count);
     std::vector<double> outPos(count * 3);
     {
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(static) if (par)
+#pragma omp parallel for schedule(static) if (count >= util::kParallelMinSamples)
         for (int j = 0; j < n; ++j) {
             const double cp = cosLat[j], sp = sinLat[j];
             for (int i = 0; i < n; ++i) {

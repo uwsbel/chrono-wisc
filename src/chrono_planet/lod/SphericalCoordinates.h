@@ -10,8 +10,7 @@
 #include <vector>
 
 #include "chrono_planet/lod/CoordinateSystems.h"
-#include "chrono_planet/core/MathUtil.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/lod/TileMetadata.h"
 
 namespace chrono {
@@ -25,7 +24,6 @@ public:
     using Boundary = Spherical::Boundary;
     using Position = Spherical::Position;
 
-    static util::EnuFrame frameAt(const util::Vec3& point) { return util::enuAlong(point); }
     static Boundary expanded(const Boundary& bounds, double factor) {
         auto result = bounds;
         result.halfWidthDeg *= factor;
@@ -50,7 +48,7 @@ public:
 
     // Chord distance from a camera position (meters) to the nearest point of the tile's elevation shell
     // on a sphere of the given radius.
-    [[nodiscard]] static double distanceToBounds(const Boundary& b, const util::Vec3& cameraM,
+    [[nodiscard]] static double distanceToBounds(const Boundary& b, const ChVector3d& cameraM,
                                                  double minElev, double maxElev, double sphereRadiusM);
 
     // Heights in meters above the reference sphere, using the same grid and cache as cartesianGrid.
@@ -79,17 +77,17 @@ public:
     static double wrapLongitude(double lon) { return util::wrapLongitude(lon); }
     // Height of a cartesian point above a sphere of the given radius, meters.
     static double elevationOf(double x, double y, double z, double sphereRadiusM) {
-        return util::elevationOf(x, y, z, sphereRadiusM);
+        return std::sqrt(x * x + y * y + z * z) - sphereRadiusM;
     }
 
     // Lowers a border vertex by depth meters toward the planet center.
-    static util::Vec3 skirtVertex(const util::Vec3& p, double depth) {
-        const double r = util::length(p);
+    static ChVector3d skirtVertex(const ChVector3d& p, double depth) {
+        const double r = p.Length();
         if (r < 1e-6) {
             return p;
         }
         const double s = (r - depth) / r;
-        return {p.x * s, p.y * s, p.z * s};
+        return ChVector3d(p.x() * s, p.y() * s, p.z() * s);
     }
 
     // Clips a boundary to +-90 latitude and wraps its center longitude.

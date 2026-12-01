@@ -69,7 +69,7 @@ const double root_tile_deg = 15.0;
 const int view_range_tiles = 10;
 
 // Physics
-const double gravity = moon::kGravity;
+const double gravity = ChMoon::kGravity;
 const double step_size = 1e-3;
 const int render_steps = 20;  // simulation steps per rendered frame
 

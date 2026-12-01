@@ -14,8 +14,7 @@
 
 #include <cmath>
 
-#include "chrono_planet/core/Parallel.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/procedural/ChBaseReliefLayer.h"
 #include "chrono_planet/core/Perlin.h"
 
@@ -38,11 +37,10 @@ void ChBaseReliefLayer::AddToGrid(const ChGeoGrid& grid, std::vector<double>& he
         cosLon[i] = std::cos(lam);
         sinLon[i] = std::sin(lam);
     }
-    const bool par = util::parallelGrid(static_cast<size_t>(n) * n);
     // Rows are independent. Each thread keeps its own row scratch.
-#pragma omp parallel num_threads(util::parallelThreads()) if (par)
+#pragma omp parallel if (static_cast<size_t>(n) * n >= util::kParallelMinSamples)
     {
-        std::vector<util::Vec3> dirs(n);
+        std::vector<ChVector3d> dirs(n);
         std::vector<float> noise(n), scratch;
 #pragma omp for schedule(static)
         for (int j = 0; j < n; ++j) {

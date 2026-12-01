@@ -75,7 +75,7 @@ TEST(PlanetQuadtree, RootTilesCoverTheBodyOnce) {
 // The vertices of a tile at zoom z lie on the surface as a physics query at zoom z gives it: what is drawn is what
 // a wheel on a terrain sampled at that zoom stands on.
 TEST(PlanetQuadtree, MeshCarriesTheSurfaceAtItsZoom) {
-    const auto surface = moon::CreateSurface();
+    const auto surface = ChMoon().CreateSurface();
     const ChPlanetBody& body = surface->GetBody();
     const double lon = 30.75, lat = 20.19;
     ChPlanetQuadtree quadtree(surface, 2);

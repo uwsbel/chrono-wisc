@@ -13,25 +13,34 @@
 // =============================================================================
 
 #include "chrono/core/ChTypes.h"
+#include "chrono/core/ChDataPath.h"
 
 #include "chrono_planet/planets/moon/ChMoon.h"
 
 namespace chrono {
 namespace planet {
-namespace moon {
 
-ChPlanetBody Body() {
+ChMoon::ChMoon() {
+    SetDataDir(GetChronoDataFile("planet/moon/"));
+    AddDem({DEM_GLOBAL_LOW_RES, "ldem_4_global.tif", 0, 2, "LOLA global, 4 px/deg (~7.6 km)"});
+    AddDem({DEM_GLOBAL, "ldem_64_fixed.tif", 0, 4, "LOLA global, 64 px/deg (~474 m)"});
+    AddDem({DEM_APOLLO17_LANDING_SITE, "ldem_1024_apollo_region.tif", 5, 30, "LOLA Apollo 17 region, 1024 px/deg (~30 m)"});
+    AddDem({DEM_APOLLO17_SLDEM2015, "sldem2015_apollo17.tif", 5, 7, "SLDEM2015 around Apollo 17, 512 px/deg (~59 m)"});
+    AddDem({DEM_APOLLO17_NAC_DTM, "NAC_DTM_APOLLO17.TIF", 8, 30, "LROC NAC DTM of Taurus-Littrow, 5 m/px"});
+}
+
+ChPlanetBody ChMoon::GetBody() const {
     return ChPlanetBody("Moon", kRadius, kGravity);
 }
 
-ChBaseReliefLayer::Params BaseReliefParams() {
+ChBaseReliefLayer::Params ChMoon::BaseReliefParams() {
     ChBaseReliefLayer::Params p;
     p.frequency = 20;
     p.amplitude = 700;
     return p;
 }
 
-ChCraterLayer::Params CraterParams() {
+ChCraterLayer::Params ChMoon::CraterParams() {
     ChCraterLayer::Params p;
     p.diameters_km = {80.0, 40.0, 20.0, 10.0, 5.0,   2.5,    1.25,    0.6,    0.3,
                       0.15, 0.08, 0.04, 0.02, 0.01, 0.005, 0.0025, 0.00125};
@@ -49,7 +58,7 @@ ChCraterLayer::Params CraterParams() {
     return p;
 }
 
-ChRockLayer::Params RockParams() {
+ChRockLayer::Params ChMoon::RockParams() {
     ChRockLayer::Params p;
     p.coverage = 0.02;
     p.qa = 1.79;
@@ -58,7 +67,7 @@ ChRockLayer::Params RockParams() {
     return p;
 }
 
-ChRoughnessLayer::Params RoughnessParams() {
+ChRoughnessLayer::Params ChMoon::RoughnessParams() {
     ChRoughnessLayer::Params p;
     p.coarsest_wavelength = 4.0;
     p.octaves = 8;
@@ -69,12 +78,12 @@ ChRoughnessLayer::Params RoughnessParams() {
     return p;
 }
 
-std::shared_ptr<ChElevationSampler> Fallback() {
+std::shared_ptr<ChElevationSampler> ChMoon::CreateFallback() const {
     return chrono_types::make_shared<ChNoiseElevation>(1.0, 0.1);
 }
 
-std::shared_ptr<ChFilterChain> FilterChain() {
-    const ChPlanetBody body = Body();
+std::shared_ptr<ChFilterChain> ChMoon::CreateFilterChain() const {
+    const ChPlanetBody body = GetBody();
     auto chain = chrono_types::make_shared<ChFilterChain>();
     chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(BaseReliefParams()));
     chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, CraterParams()));
@@ -83,20 +92,5 @@ std::shared_ptr<ChFilterChain> FilterChain() {
     return chain;
 }
 
-std::shared_ptr<ChPlanetSurface> CreateSurface(int zoom) {
-    auto surface = chrono_types::make_shared<ChPlanetSurface>(Body(), zoom);
-    surface->SetFallback(Fallback());
-    surface->SetFilterChain(FilterChain());
-    return surface;
-}
-
-std::shared_ptr<ChPlanetSurface> CreateSurface(const std::vector<ChGeoTiffSource>& dems, int zoom) {
-    auto surface = CreateSurface(zoom);
-    for (const auto& dem : dems)
-        surface->AddGeoTiff(dem);
-    return surface;
-}
-
-}  // namespace moon
 }  // namespace planet
 }  // namespace chrono

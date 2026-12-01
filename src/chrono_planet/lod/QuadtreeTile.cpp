@@ -49,18 +49,18 @@ QuadtreeTile::QuadtreeTile(Boundary b, std::shared_ptr<const ChPlanetSurface> su
 
 QuadtreeTile::~QuadtreeTile() = default;
 
-void QuadtreeTile::updateLOD(const util::Vec3& cameraM, const LodParams& lod) {
+void QuadtreeTile::updateLOD(const ChVector3d& cameraM, const LodParams& lod) {
     updateLODRec(tree_.get(), cameraM, lod);
 }
 
-double QuadtreeTile::distanceTo(const Node* node, const util::Vec3& cameraM, bool& hidden, const LodParams& lod) const {
+double QuadtreeTile::distanceTo(const Node* node, const ChVector3d& cameraM, bool& hidden, const LodParams& lod) const {
     const TileMetadata& meta = *node->getType();
     const double distance = SphericalTraits::distanceToBounds(node->getBoundary(), cameraM, meta.minElevation, meta.maxElevation, radiusM_);
-    hidden = belowHorizon(util::length(cameraM), radiusM_ + meta.minElevation, radiusM_ + meta.maxElevation, distance, lod);
+    hidden = belowHorizon(cameraM.Length(), radiusM_ + meta.minElevation, radiusM_ + meta.maxElevation, distance, lod);
     return distance;
 }
 
-void QuadtreeTile::updateLODRec(Node* node, const util::Vec3& cameraM, const LodParams& lod) {
+void QuadtreeTile::updateLODRec(Node* node, const ChVector3d& cameraM, const LodParams& lod) {
     const Boundary boundary = node->getBoundary();
     if (inPolarCap(boundary)) {
         return;

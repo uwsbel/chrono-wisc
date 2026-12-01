@@ -17,6 +17,9 @@ class GeoTIFFLoader {
 public:
     // Loads a band (1-based). Throws std::runtime_error on failure, leaving the previous raster intact.
     void load(const std::string& filename, int band = 1);
+    // A raster given in memory. `srs` empty: none, read as longitude/latitude. Throws std::runtime_error if the sizes do
+    // not agree or the coordinate system does not parse.
+    void assign(int width, int height, std::vector<double> values, const std::array<double, 6>& geoTransform, const std::string& srs);
 
     int width() const { return width_; }
     int height() const { return height_; }

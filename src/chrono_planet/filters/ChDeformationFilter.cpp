@@ -21,7 +21,7 @@
 
 #include "chrono/utils/ChConstants.h"
 
-#include "chrono_planet/core/MathUtil.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
 
 namespace chrono {
@@ -30,8 +30,6 @@ namespace planet {
 namespace {
 // Changes kept for GetChanges; older ones collapse into "everything".
 constexpr size_t kMaxLog = 1024;
-// Relief spacing, in node spacings, where changes are fully visible and where they are gone.
-constexpr double kFullBelow = 2.0, kGoneAbove = 4.0;
 }  // namespace
 
 ChDeformationFilter::ChDeformationFilter(const ChSiteFrame& site, double spacing)
@@ -46,13 +44,20 @@ ChDeformationFilter::ChDeformationFilter(const ChSiteFrame& site, double spacing
         throw std::invalid_argument("ChDeformationFilter: spacing must be positive");
 }
 
+void ChDeformationFilter::SetFadeSpacings(double start, double end) {
+    if (!(start > 0) || !(end > start))
+        throw std::invalid_argument("ChDeformationFilter: fade spacings must be positive, the end over the start");
+    m_fade_start = start;
+    m_fade_end = end;
+}
+
 double ChDeformationFilter::Weight(double spacing_deg) const {
     const double s = spacing_deg * m_meters_per_degree / m_spacing;  // relief spacing in node spacings
-    if (s <= kFullBelow)
+    if (s <= m_fade_start)
         return 1.0;
-    if (s >= kGoneAbove)
+    if (s >= m_fade_end)
         return 0.0;
-    return util::smoothstep01((kGoneAbove - s) / (kGoneAbove - kFullBelow));
+    return util::smoothstep01((m_fade_end - s) / (m_fade_end - m_fade_start));
 }
 
 double ChDeformationFilter::DeltaAt(double x, double y) const {
@@ -151,7 +156,7 @@ ChGeoRegion ChDeformationFilter::RegionOf(int i0, int j0, int i1, int j1) const 
         m_site.ToLonLat(x, y, lon, lat);
         region.Include(lon, lat);
     }
-    region.max_spacing = kGoneAbove * m_spacing / m_meters_per_degree;
+    region.max_spacing = m_fade_end * m_spacing / m_meters_per_degree;
     return region;
 }
 

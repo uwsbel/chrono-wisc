@@ -18,11 +18,9 @@
 #include <optional>
 #include <stdexcept>
 
-#include "chrono_planet/core/MathUtil.h"
-#include "chrono_planet/core/Parallel.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/procedural/ChRoughnessLayer.h"
 #include "chrono_planet/procedural/FieldGrid.h"
-#include "chrono_planet/core/FieldHash.h"
 
 namespace chrono {
 namespace planet {
@@ -67,7 +65,7 @@ inline const GradTable& grads() {
     static const GradTable g = []() {
         GradTable t{};
         for (int i = 0; i < kGrads; ++i) {
-            const double a = i * (util::kTwoPi / kGrads);
+            const double a = i * (CH_2PI / kGrads);
             t.x[i] = std::cos(a);
             t.y[i] = std::sin(a);
         }
@@ -392,7 +390,7 @@ ChRoughnessLayer::ChRoughnessLayer(const ChPlanetBody& body, const Params& p) {
         throw std::invalid_argument("ChRoughnessLayer: clod_variance_share must lie in [0, 1]");
     auto model = std::make_unique<Model>();
     model->params = p;
-    const double kKmPerDeg = field::kmPerDeg(body.GetRadius());
+    const double kKmPerDeg = body.GetMetersPerDegree() / 1000.0;
     // A smooth surface has nothing to walk.
     const int count = p.slope_rms > 0 ? p.octaves : 0;
     model->octaves.resize(count);

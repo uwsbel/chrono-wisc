@@ -15,7 +15,7 @@
 #include <stdexcept>
 
 #include "chrono_planet/ChPlanetBody.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 
 namespace chrono {
 namespace planet {
@@ -27,19 +27,18 @@ ChPlanetBody::ChPlanetBody(const std::string& name, double radius, double surfac
 }
 
 double ChPlanetBody::GetMetersPerDegree() const {
-    return util::metresPerDegLat(m_radius);
+    return m_radius * CH_PI / 180.0;
 }
 
 ChVector3d ChPlanetBody::ToCartesian(double lon_deg, double lat_deg, double height) const {
-    const util::Vec3 p = util::pointOnSphere(lon_deg, lat_deg, m_radius + height);
-    return ChVector3d(p.x, p.y, p.z);
+    return util::pointOnSphere(lon_deg, lat_deg, m_radius + height);
 }
 
 void ChPlanetBody::ToGeographic(const ChVector3d& pos, double& lon_deg, double& lat_deg, double& height) const {
     const util::LonLat ll = util::lonLatOf(pos.x(), pos.y(), pos.z());
     lon_deg = ll.lon;
     lat_deg = ll.lat;
-    height = util::elevationOf(pos.x(), pos.y(), pos.z(), m_radius);
+    height = pos.Length() - m_radius;
 }
 
 }  // namespace planet

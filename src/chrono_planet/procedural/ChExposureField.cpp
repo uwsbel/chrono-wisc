@@ -17,9 +17,7 @@
 #include <mutex>
 #include <stdexcept>
 
-#include "chrono_planet/core/FieldHash.h"
-#include "chrono_planet/core/MathUtil.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/core/Perlin.h"
 #include "chrono_planet/procedural/ChExposureField.h"
 
@@ -27,7 +25,7 @@ namespace chrono {
 namespace planet {
 
 ChExposureField::ChExposureField(const ChPlanetBody& body, std::shared_ptr<const ChElevationSampler> data, const Params& params)
-    : m_data(std::move(data)), m_params(params), m_m_per_deg(field::kmPerDeg(body.GetRadius()) * 1000.0), m_radius(body.GetRadius()) {
+    : m_data(std::move(data)), m_params(params), m_m_per_deg(body.GetMetersPerDegree()), m_radius(body.GetRadius()) {
     if (!m_data)
         throw std::invalid_argument("ChExposureField: needs elevation data");
     if (!(params.reach > 0) || !(params.rise_rock > params.rise_soil) || !(params.slope_rock > params.slope_soil))

@@ -20,6 +20,7 @@
 #ifndef CH_GEOTIFF_STACK_H
 #define CH_GEOTIFF_STACK_H
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -63,8 +64,8 @@ struct CH_PLANET_API ChGeoTiffSource {
     bool use_band_scale_offset = true;  ///< apply the band's own scale/offset metadata first
     std::optional<double> nodata;       ///< nodata value, overriding the band's own
     double min_valid = -30000;          ///< heights below this (m) are treated as nodata
-    double feather_m = 0;               ///< ground distance (m) over which an overlay fades into what is under it at
-                                        ///< its edges and holes; 0: the stack's default, 500 m. At most 255 pixels
+    double feather_m = 500;             ///< ground distance (m) over which the raster fades into what is under it at
+                                        ///< its edges and holes. Between 4 and 255 of its pixels
 };
 
 /// Elevation source backed by a stack of rasters: a base under overlays.
@@ -79,6 +80,21 @@ struct CH_PLANET_API ChGeoTiffSource {
 ///
 /// Where nothing covers a point, the source reports no data. Nodata pixels are never interpolated into heights,
 /// so a base raster with holes reports no data there and the surface's fallback fills them.
+/// An elevation raster held in memory, for data that does not come from a file GDAL opens: a height map computed or
+/// read by your own code. It joins a stack like a file does, with the same blending at its edges and holes.
+struct CH_PLANET_API ChRasterData {
+    int width = 0, height = 0;  ///< pixels across and down
+    std::vector<double> values; ///< width * height values, row by row from the first row
+    /// Where the pixels are, as GDAL gives it: pixel (column, row) is at
+    /// x = t[0] + column * t[1] + row * t[2], y = t[3] + column * t[4] + row * t[5].
+    /// For rows running north to south, t[5] is negative.
+    std::array<double, 6> geo_transform{0, 1, 0, 0, 0, -1};
+    /// The coordinate system of x and y: anything OGRSpatialReference::SetFromUserInput takes. Empty, the default:
+    /// longitude and latitude (degrees) on the body.
+    std::string srs;
+    std::optional<double> nodata;  ///< the value that marks pixels without data, if any (NaN always does)
+};
+
 class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
   public:
     /// Construct an empty stack for the given body.
@@ -91,6 +107,11 @@ class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
     /// Load a raster into the stack. Throws std::runtime_error, with the reason, if the file cannot be
     /// opened or its coordinate system cannot be transformed. Not thread-safe with queries.
     void AddSource(const ChGeoTiffSource& source);
+
+    /// Add a raster held in memory. `options` are read as for a file, except that `path` is only a name for
+    /// messages and `band` and `use_band_scale_offset` do not apply; its `nodata`, if set, overrides the raster's.
+    /// Throws std::runtime_error if the raster cannot be used.
+    void AddSource(const ChRasterData& raster, const ChGeoTiffSource& options);
 
     /// Number of rasters loaded.
     int GetNumSources() const;

@@ -18,7 +18,7 @@
 #include <algorithm>
 #include <unordered_map>
 
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 
 namespace chrono {
 namespace planet {
@@ -45,12 +45,11 @@ double Ease(double s) {
 
 ChPlanetVisualMesh::ChPlanetVisualMesh(ChSystem* sys, std::shared_ptr<ChPlanetQuadtree> world, const ChSiteFrame& site)
     : m_world(std::move(world)), m_site(site), m_max_distance(5000.0), m_mesh_version(~0ull), m_num_tiles(0), m_num_triangles(0), m_num_rebuilds(0) {
-    const util::Vec3 origin = util::pointOnSphere(site.GetOriginLongitude(), site.GetOriginLatitude(), site.GetRadius() + site.GetOriginElevation());
     const util::EnuFrame enu = util::enuAt(site.GetOriginLongitude(), site.GetOriginLatitude());
-    m_origin = ChVector3d(origin.x, origin.y, origin.z);
-    m_east = ChVector3d(enu.east.x, enu.east.y, enu.east.z);
-    m_north = ChVector3d(enu.north.x, enu.north.y, enu.north.z);
-    m_up = ChVector3d(enu.up.x, enu.up.y, enu.up.z);
+    m_origin = util::pointOnSphere(site.GetOriginLongitude(), site.GetOriginLatitude(), site.GetRadius() + site.GetOriginElevation());
+    m_east = enu.east;
+    m_north = enu.north;
+    m_up = enu.up;
 
     m_material = chrono_types::make_shared<ChVisualMaterial>();
     m_material->SetDiffuseColor(ChColor(0.42f, 0.41f, 0.39f));
@@ -193,8 +192,7 @@ ChVector3d ChPlanetVisualMesh::ToPlanet(const ChVector3d& p) const {
         return m_origin + p.x() * m_east + p.y() * m_north + p.z() * m_up;
     double lon, lat;
     m_site.ToLonLat(p.x(), p.y(), lon, lat);
-    const util::Vec3 q = util::pointOnSphere(lon, lat, m_site.GetRadius() + m_site.GetOriginElevation() + p.z());
-    return ChVector3d(q.x, q.y, q.z);
+    return util::pointOnSphere(lon, lat, m_site.GetRadius() + m_site.GetOriginElevation() + p.z());
 }
 
 void ChPlanetVisualMesh::PlaceOnSphere(const ChTileMesh& tile, ChTriangleMeshConnected& mesh, double morph) const {
@@ -209,8 +207,8 @@ void ChPlanetVisualMesh::PlaceOnSphere(const ChTileMesh& tile, ChTriangleMeshCon
         const util::LonLat ll = util::lonLatOf(tile.centerX + v.x, tile.centerY + v.y, tile.centerZ + v.z);
         const util::EnuFrame enu = util::enuAt(ll.lon, ll.lat);
         const ChVector3d& nl = normals[i];
-        const ChVector3d np(enu.east.x * nl.x() + enu.north.x * nl.y() + enu.up.x * nl.z(), enu.east.y * nl.x() + enu.north.y * nl.y() + enu.up.y * nl.z(),
-                            enu.east.z * nl.x() + enu.north.z * nl.y() + enu.up.z * nl.z());
+        const ChVector3d np(enu.east.x() * nl.x() + enu.north.x() * nl.y() + enu.up.x() * nl.z(), enu.east.y() * nl.x() + enu.north.y() * nl.y() + enu.up.y() * nl.z(),
+                            enu.east.z() * nl.x() + enu.north.z() * nl.y() + enu.up.z() * nl.z());
         normals[i] = ChVector3d(Vdot(np, m_east), Vdot(np, m_north), Vdot(np, m_up));
     }
 }
@@ -319,7 +317,7 @@ void ChPlanetVisualMesh::AppendTile(const ChTileMesh& tile, const ChSiteFrame& s
         const double py = tile.centerY + v.y;
         const double pz = tile.centerZ + v.z;
         const util::LonLat ll = util::lonLatOf(px, py, pz);
-        vertices.push_back(site.ToLocal(ll.lon, ll.lat, util::elevationOf(px, py, pz, site.GetRadius())));
+        vertices.push_back(site.ToLocal(ll.lon, ll.lat, std::sqrt(px * px + py * py + pz * pz) - site.GetRadius()));
         // Slopes are the normal's east and north components over its up component.
         normals.push_back(ChVector3d(v.slope_east, v.slope_north, 1.0).GetNormalized());
         uvs.push_back(ChVector2d(data[5], data[6]));

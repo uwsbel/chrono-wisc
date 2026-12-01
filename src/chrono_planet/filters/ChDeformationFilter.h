@@ -89,6 +89,13 @@ class CH_PLANET_API ChDeformationFilter : public ChSurfaceFilter {
     void SetFlattenStrength(double strength) { m_flatten_strength = std::clamp(strength, 0.0, 1.0); }
     double GetFlattenStrength() const { return m_flatten_strength; }
 
+    /// Sample spacings, in node spacings, between which the changes fade out of a query: at `start` (default: 2) and
+    /// finer they are applied in full, at `end` (default: 4) and coarser not at all, since a grid that coarse cannot
+    /// carry them. `end` must exceed `start`. Set before the first query.
+    void SetFadeSpacings(double start, double end);
+    double GetFadeStart() const { return m_fade_start; }
+    double GetFadeEnd() const { return m_fade_end; }
+
     /// Remove every change, recording one covering them all.
     void Clear();
 
@@ -132,6 +139,8 @@ class CH_PLANET_API ChDeformationFilter : public ChSurfaceFilter {
     std::unordered_map<std::int64_t, Value> m_deltas;
     double m_flatten_depth = 0.01;
     double m_flatten_strength = 1.0;
+    double m_fade_start = 2.0;
+    double m_fade_end = 4.0;
     int m_i0, m_j0, m_i1, m_j1;  // bounding box of the nodes ever set, in node indices
 
     struct Change {

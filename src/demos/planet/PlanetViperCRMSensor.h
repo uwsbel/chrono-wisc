@@ -157,7 +157,7 @@ const int max_zoom = 19;
 const double split_distance = 2.0;
 const double morph_time = 0.2;
 
-const double gravity = moon::kGravity;
+const double gravity = ChMoon::kGravity;
 
 // Soil: window following the rover, time steps, and loose surface regolith (demo_PLANET_Viper_CRM)
 const double window_length = 5.0, window_width = 3.5, window_depth = 0.25, window_margin = 1.3;
@@ -401,13 +401,13 @@ inline int RunViperCRMSensor(int argc, char* argv[], const ViperCRMScenario& sce
     // regolith's roughness below a few centimeters (theta_p), and the preset's steep fine octaves, each casting its own
     // shadow under the low Sun, would count it twice
     {
-        const ChPlanetBody body = moon::Body();
-        auto roughness = moon::RoughnessParams();
+        const ChPlanetBody body = ChMoon().GetBody();
+        auto roughness = ChMoon::RoughnessParams();
         roughness.fine_boost = fine_boost;
         auto chain = chrono_types::make_shared<ChFilterChain>();
-        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(moon::BaseReliefParams()));
-        chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, moon::CraterParams()));
-        chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, moon::RockParams()));
+        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(ChMoon::BaseReliefParams()));
+        chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, ChMoon::CraterParams()));
+        chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, ChMoon::RockParams()));
         chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, roughness));
         surface->SetFilterChain(chain);
     }

@@ -21,7 +21,7 @@
 
 #include "chrono_planet/ChPlanetVisualMesh.h"
 #include "chrono_planet/ChSiteHoles.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/visualization/ChPlanetVisualizationVSG.h"
 
 namespace chrono {
@@ -112,8 +112,7 @@ void ChPlanetVisualizationVSG::OnRender() {
     double lon, lat;
     m_site.ToLonLat(cam.x(), cam.y(), lon, lat);
     const double radius = m_site.GetRadius() + m_site.GetOriginElevation() + cam.z();
-    const util::Vec3 p = util::pointOnSphere(lon, lat, radius);
-    m_world->Update(ChVector3d(p.x, p.y, p.z));
+    m_world->Update(util::pointOnSphere(lon, lat, radius));
 
     SyncTiles();
 }

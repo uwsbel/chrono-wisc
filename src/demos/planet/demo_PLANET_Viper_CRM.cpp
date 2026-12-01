@@ -75,7 +75,7 @@ const double site_lon = 30.75;
 const double site_lat = 20.19;
 const int zoom = 15;
 
-const double gravity = moon::kGravity;
+const double gravity = ChMoon::kGravity;
 
 // Where the rover starts in the site frame (m) and its heading (deg from east): the smoothest 25 m drive nearby, clear
 // of craters

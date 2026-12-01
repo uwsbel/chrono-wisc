@@ -1,0 +1,15 @@
+// The Apollo 17 landing site on the Moon preset, from the elevation models shipped with Chrono.
+// Read with chrono::planet::ReadSurfaceJSON. The relief is the preset's own, since "Filters" is not given.
+{
+    "Name": "Apollo 17 landing site",
+    "Preset": "Moon",
+    "Zoom": 15,
+    "Root Tile Size": 15,
+    "Sampler": {
+        "Type": "Rasters",
+        "Sources": [
+            {"Dem": "global_low_res"},
+            {"Dem": "apollo17_landing_site"}
+        ]
+    }
+}

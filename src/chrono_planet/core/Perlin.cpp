@@ -60,9 +60,9 @@ float noise(float x, float y) {
                 lerp(grad(permutation[(leftHash + 1) & 255], x, y - 1), grad(permutation[(rightHash + 1) & 255], x - 1, y - 1), fadeX), fadeY);
 }
 
-float onSphere(const util::Vec3& unitDirection, float coordinateScale) {
-    const float x = static_cast<float>(unitDirection.x * coordinateScale), y = static_cast<float>(unitDirection.y * coordinateScale),
-                z = static_cast<float>(unitDirection.z * coordinateScale);
+float onSphere(const ChVector3d& unitDirection, float coordinateScale) {
+    const float x = static_cast<float>(unitDirection.x() * coordinateScale), y = static_cast<float>(unitDirection.y() * coordinateScale),
+                z = static_cast<float>(unitDirection.z() * coordinateScale);
     return (noise(x, y) + noise(y, z) + noise(z, x)) * (1.0f / 3.0f);
 }
 
@@ -96,7 +96,7 @@ void writeNoiseRow(const float* x, const float* y, int sampleCount, float* noise
     }
 }
 
-void writeSphereNoiseRow(const util::Vec3* unitDirections, int sampleCount, float coordinateScale, float* noiseValues, std::vector<float>& scratchValues) {
+void writeSphereNoiseRow(const ChVector3d* unitDirections, int sampleCount, float coordinateScale, float* noiseValues, std::vector<float>& scratchValues) {
     scratchValues.resize(static_cast<size_t>(sampleCount) * 5);
     float* latticeX = scratchValues.data();
     float* latticeY = latticeX + sampleCount;
@@ -104,9 +104,9 @@ void writeSphereNoiseRow(const util::Vec3* unitDirections, int sampleCount, floa
     float* noiseYZ = latticeZ + sampleCount;
     float* noiseZX = noiseYZ + sampleCount;
     for (int i = 0; i < sampleCount; ++i) {
-        latticeX[i] = static_cast<float>(unitDirections[i].x * coordinateScale);
-        latticeY[i] = static_cast<float>(unitDirections[i].y * coordinateScale);
-        latticeZ[i] = static_cast<float>(unitDirections[i].z * coordinateScale);
+        latticeX[i] = static_cast<float>(unitDirections[i].x() * coordinateScale);
+        latticeY[i] = static_cast<float>(unitDirections[i].y() * coordinateScale);
+        latticeZ[i] = static_cast<float>(unitDirections[i].z() * coordinateScale);
     }
     writeNoiseRow(latticeX, latticeY, sampleCount, noiseValues);
     writeNoiseRow(latticeY, latticeZ, sampleCount, noiseYZ);

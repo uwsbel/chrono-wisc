@@ -67,6 +67,8 @@ class CH_PLANET_API ChCraterLayer : public ChReliefLayer {
         double complex_rim_coef = 0;     ///< complex crater rim height = coef * D^exp (km)
         double complex_rim_exp = 0;      ///< exponent of the complex rim law
         double floor_flattening_km = 30; ///< diameter range above the transition over which floors flatten fully (km)
+        double peak_diameter_ratio = 0.22;  ///< central peak diameter / crater diameter, complex craters (after Pike)
+        double peak_height_ratio = 0.22;    ///< central peak height / crater depth, complex craters
 
         /// Small craters, made in loose regolith, are shallower when fresh than the larger simple ones. Under
         /// `shallow_below_km` the depth/diameter of a fresh crater falls, linearly in the logarithm of its diameter,

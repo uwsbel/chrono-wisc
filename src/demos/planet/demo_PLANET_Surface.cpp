@@ -90,9 +90,10 @@ int main(int argc, char* argv[]) {
     for (const auto& d : dems)
         std::cout << "  " << d.path << "  (zooms " << d.min_zoom << "-" << d.max_zoom << ")\n";
     if (dems.empty())
-        for (auto r : {moon::Dem::GLOBAL_LOW_RES, moon::Dem::APOLLO17_LANDING_SITE}) {
-            const ChGeoTiffSource d = moon::GetDem(r);
-            std::cout << "  " << moon::GetDemDescription(r) << ": " << d.path << "  (zooms " << d.min_zoom << "-"
+        for (const char* r : {ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE}) {
+            const ChMoon moon;
+            const ChGeoTiffSource d = moon.GetDemSource(r);
+            std::cout << "  " << moon.GetDem(r).description << ": " << d.path << "  (zooms " << d.min_zoom << "-"
                       << d.max_zoom << ")\n";
         }
     // One surface at the physics zoom, shared with the quadtree below. Its layers are queried one by one to

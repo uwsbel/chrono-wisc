@@ -17,9 +17,7 @@
 #include <cmath>
 #include <stdexcept>
 
-#include "chrono_planet/core/MathUtil.h"
-#include "chrono_planet/core/Parallel.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/filters/ChSurfaceFilter.h"
 
 namespace chrono {
@@ -34,8 +32,7 @@ std::uint64_t ChSurfaceFilter::NextVersion() {
 
 void ChSurfaceFilter::ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
     const int n = grid.n;
-    const bool par = util::parallelGrid(static_cast<size_t>(n) * n);
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(static) if (par)
+#pragma omp parallel for schedule(static) if (static_cast<size_t>(n) * n >= util::kParallelMinSamples)
     for (int j = 0; j < n; ++j) {
         const double lat = grid.lat0 + j * grid.step_lat;
         double* row = &heights[static_cast<size_t>(j) * n];
@@ -96,13 +93,13 @@ bool ChFilterChain::IsDynamic() const {
     return false;
 }
 
+void ChFilterChain::GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const {
+    children.insert(children.end(), m_filters.begin(), m_filters.end());
+}
+
 void ChFilterChain::Flatten(std::vector<const ChSurfaceFilter*>& out) const {
-    for (const auto& f : m_filters) {
-        if (auto chain = dynamic_cast<const ChFilterChain*>(f.get()))
-            chain->Flatten(out);
-        else
-            out.push_back(f.get());
-    }
+    for (const auto& f : m_filters)
+        f->Flatten(out);
 }
 
 // -----------------------------------------------------------------------------

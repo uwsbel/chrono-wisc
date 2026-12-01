@@ -26,12 +26,14 @@
 #include <vector>
 
 #include "chrono_planet/ChPlanetSurface.h"
+#include "chrono_planet/ChPlanetTerrainFile.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
-#include "chrono_planet/planets/moon/ChMoonDem.h"
 
 /// The Moon surface a demo runs on, shared by its physics and its renderer.
-/// With GeoTIFF paths, those form the DEM stack. Without, the shipped Moon DEM resources do: the low
-/// resolution global model and the Apollo 17 landing site (add moon::Dem::GLOBAL for the 64 px/deg
+/// With one path to a JSON terrain file (see ChPlanetTerrainFile.h, and data/planet/moon/apollo17.json for an
+/// example), the surface that file describes, on any planet. With GeoTIFF paths, those form the DEM stack of a Moon
+/// surface. Without, the shipped Moon DEM resources do: the low
+/// resolution global model and the Apollo 17 landing site (add ChMoon::DEM_GLOBAL for the 64 px/deg
 /// global model once its file is installed). Prints the reason and returns null if a DEM cannot be used.
 inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateDemoSurface(
     const std::vector<chrono::planet::ChGeoTiffSource>& geotiffs,
@@ -40,10 +42,14 @@ inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateDemoSurface(
     using namespace chrono::planet;
     std::shared_ptr<ChPlanetSurface> surface;
     try {
-        if (geotiffs.empty())
-            surface = moon::CreateSurface({moon::Dem::GLOBAL_LOW_RES, moon::Dem::APOLLO17_LANDING_SITE}, zoom);
+        const ChMoon moon;
+        const auto is_terrain_file = [](const std::string& path) { return path.size() > 5 && path.compare(path.size() - 5, 5, ".json") == 0; };
+        if (geotiffs.size() == 1 && is_terrain_file(geotiffs[0].path))
+            surface = ReadSurfaceJSON(geotiffs[0].path);
+        else if (geotiffs.empty())
+            surface = moon.CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE}, zoom);
         else
-            surface = moon::CreateSurface(geotiffs, zoom);
+            surface = moon.CreateSurface(geotiffs, zoom);
         surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_deg));
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
@@ -65,20 +71,21 @@ inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateSiteSurface(
     using namespace chrono::planet;
     if (!geotiffs.empty())
         return CreateDemoSurface(geotiffs, zoom, root_tile_deg);
-    std::vector<moon::Dem> stack = {moon::Dem::GLOBAL_LOW_RES};
-    for (auto dem : {moon::Dem::GLOBAL, moon::Dem::APOLLO17_SLDEM2015, moon::Dem::APOLLO17_NAC_DTM}) {
-        if (moon::IsDemAvailable(dem))
+    const ChMoon moon;
+    std::vector<std::string> stack = {ChMoon::DEM_GLOBAL_LOW_RES};
+    for (const char* dem : {ChMoon::DEM_GLOBAL, ChMoon::DEM_APOLLO17_SLDEM2015, ChMoon::DEM_APOLLO17_NAC_DTM}) {
+        if (moon.IsDemAvailable(dem))
             stack.push_back(dem);
         else
-            std::cout << "Not installed (see data/planet/moon/README.md): " << moon::GetDemDescription(dem) << std::endl;
+            std::cout << "Not installed (see data/planet/moon/README.md): " << moon.GetDem(dem).description << std::endl;
     }
-    if (!moon::IsDemAvailable(moon::Dem::APOLLO17_NAC_DTM))
-        stack.push_back(moon::Dem::APOLLO17_LANDING_SITE);
-    for (auto dem : stack)
-        std::cout << "DEM: " << moon::GetDemDescription(dem) << std::endl;
+    if (!moon.IsDemAvailable(ChMoon::DEM_APOLLO17_NAC_DTM))
+        stack.push_back(ChMoon::DEM_APOLLO17_LANDING_SITE);
+    for (const auto& dem : stack)
+        std::cout << "DEM: " << moon.GetDem(dem).description << std::endl;
     std::shared_ptr<ChPlanetSurface> surface;
     try {
-        surface = moon::CreateSurface(stack, zoom);
+        surface = moon.CreateSurface(stack, zoom);
         surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_deg));
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;

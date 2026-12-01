@@ -8,8 +8,11 @@
 #include <cmath>
 
 #include "chrono_planet/ChGeoGrid.h"
-#include "chrono_planet/core/FieldHash.h"
-#include "chrono_planet/core/Parallel.h"
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+#include "chrono_planet/core/PlanetMath.h"
 
 namespace chrono {
 namespace planet {
@@ -30,12 +33,14 @@ void forEachRowBand(int n, AddRows&& addRows) {
         return;
     }
     int rows = n;
-    if (util::parallelGrid(static_cast<size_t>(n) * n)) {
-        const int bands = kBandsPerThread * util::parallelThreads();
+#ifdef _OPENMP
+    if (static_cast<size_t>(n) * n >= util::kParallelMinSamples) {
+        const int bands = kBandsPerThread * std::max(1, omp_get_max_threads());
         rows = std::max(kMinBandRows, (n + bands - 1) / bands);
     }
+#endif
     const int count = (n + rows - 1) / rows;
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(dynamic) if (count > 1)
+#pragma omp parallel for schedule(dynamic) if (count > 1)
     for (int b = 0; b < count; ++b) {
         addRows(RowRange{b * rows, std::min(n, (b + 1) * rows)});
     }

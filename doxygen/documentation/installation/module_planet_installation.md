@@ -81,13 +81,13 @@ visual demos.
 
 The Moon preset ships two LOLA elevation models in `data/planet/moon`, and
 knows one more that is too large for the repository. Code selects them with
-the `moon::Dem` enum, for example
-`moon::CreateSurface({moon::Dem::GLOBAL_LOW_RES, moon::Dem::APOLLO17_LANDING_SITE})`:
+their names in the preset's catalog, for example
+`ChMoon().CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE})`:
 
-- `GLOBAL_LOW_RES` (`ldem_4_global.tif`, shipped): global, 4 pixels per degree
-- `APOLLO17_LANDING_SITE` (`ldem_1024_apollo_region.tif`, shipped): the
+- `ChMoon::DEM_GLOBAL_LOW_RES` (`ldem_4_global.tif`, shipped): global, 4 pixels per degree
+- `ChMoon::DEM_APOLLO17_LANDING_SITE` (`ldem_1024_apollo_region.tif`, shipped): the
   Apollo 17 region, 1024 pixels per degree
-- `GLOBAL` (`ldem_64_fixed.tif`, not shipped): global, 64 pixels per degree.
+- `ChMoon::DEM_GLOBAL` (`ldem_64_fixed.tif`, not shipped): global, 64 pixels per degree.
   To use it, place the file in `data/planet/moon/` before configuring, or in
   the build tree's copy of the data directory.
 

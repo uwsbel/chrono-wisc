@@ -49,7 +49,7 @@ const double site_lon = 30.75;
 const double site_lat = 20.19;
 const int zoom = 15;
 
-const double gravity = moon::kGravity;
+const double gravity = ChMoon::kGravity;
 const double step_size = 1e-3;
 
 int main(int argc, char* argv[]) {
@@ -62,7 +62,7 @@ int main(int argc, char* argv[]) {
 
     std::shared_ptr<ChPlanetSurface> surface;
     try {
-        surface = moon::CreateSurface(dems, zoom);
+        surface = ChMoon().CreateSurface(dems, zoom);
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
         return 1;

@@ -25,17 +25,14 @@
 #include <mutex>
 #include <stdexcept>
 
-#include "chrono_planet/core/MathUtil.h"
-#include "chrono_planet/core/Parallel.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 
 namespace chrono {
 namespace planet {
 
 namespace {
 
-// Overlay blend ramp on the ground, and its bounds in pixels: the B-spline support at least, one byte at most.
-constexpr double kFeatherM = 500.0;
+// Bounds of the blend ramp in pixels: the B-spline support at least, one byte at most.
 constexpr double kMinFeatherPx = 4.0, kMaxFeatherPx = 255.0;
 // Chamfer distance transform steps in thirds of a pixel, and the value of a pixel it has not reached.
 constexpr int kChamferAxial = 3, kChamferDiagonal = 4, kChamferUnreached = 100000;
@@ -128,8 +125,8 @@ struct ChGeoTiffStack::Impl {
     // Throws std::runtime_error if the body's SRS string does not parse.
     explicit Impl(const ChPlanetBody& body);
 
-    // Loads a raster. Throws std::runtime_error on failure.
-    void addSource(const ChGeoTiffSource& source);
+    // Adds a loaded raster. Throws std::runtime_error on failure.
+    void addSource(std::shared_ptr<GeoTIFFLoader> ldr, const ChGeoTiffSource& source);
 
     // OGR transforms must be released through GDAL, not delete.
     struct TransformDeleter {
@@ -192,7 +189,17 @@ ChGeoTiffStack::ChGeoTiffStack(const ChPlanetBody& body)
 ChGeoTiffStack::~ChGeoTiffStack() = default;
 
 void ChGeoTiffStack::AddSource(const ChGeoTiffSource& source) {
-    m_impl->addSource(source);
+    auto loader = std::make_shared<GeoTIFFLoader>();
+    loader->load(source.path, source.band);  // throws with the reason
+    m_impl->addSource(loader, source);
+}
+
+void ChGeoTiffStack::AddSource(const ChRasterData& raster, const ChGeoTiffSource& options) {
+    auto loader = std::make_shared<GeoTIFFLoader>();
+    loader->assign(raster.width, raster.height, raster.values, raster.geo_transform, raster.srs);
+    if (raster.nodata)
+        loader->setNodata(*raster.nodata);
+    m_impl->addSource(loader, options);
 }
 
 int ChGeoTiffStack::GetNumSources() const {
@@ -307,13 +314,11 @@ ChGeoTiffStack::Impl::Impl(const ChPlanetBody& body) : radiusM_(body.GetRadius()
     bodyLonLat_.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 }
 
-void ChGeoTiffStack::Impl::addSource(const ChGeoTiffSource& opt) {
-    const std::string& file = opt.path;
+void ChGeoTiffStack::Impl::addSource(std::shared_ptr<GeoTIFFLoader> ldr, const ChGeoTiffSource& opt) {
+    const std::string file = opt.path.empty() ? std::string("a raster in memory") : opt.path;
     if (opt.min_zoom > opt.max_zoom) {
         throw std::runtime_error("min_zoom exceeds max_zoom for " + file);
     }
-    auto ldr = std::make_shared<GeoTIFFLoader>();
-    ldr->load(file, opt.band);   // throws with the reason
     if (opt.nodata) {
         ldr->setNodata(*opt.nodata);
     }
@@ -369,9 +374,9 @@ void ChGeoTiffStack::Impl::addSource(const ChGeoTiffSource& opt) {
                dsIsGeo, std::move(toDataset)};
     // Overlays fade to what is under them at their edges and holes. A base source is used to its edges,
     // and gets a mask only if it has holes, so they read as no data instead of the nodata sentinel.
-    const double pixelMetres = std::abs(gt[1]) * (dsIsGeo ? util::metresPerDegLat(radiusM_) : 1.0);
+    const double pixelMetres = std::abs(gt[1]) * (dsIsGeo ? radiusM_ * CH_PI / 180.0 : 1.0);
     if (opt.min_zoom > 0) {
-        src.mask = validityMaskOf(*ldr, pixelMetres, opt.min_valid, true, opt.feather_m > 0 ? opt.feather_m : kFeatherM);
+        src.mask = validityMaskOf(*ldr, pixelMetres, opt.min_valid, true, opt.feather_m);
     } else {
         const bool hasNodata = ldr->hasNodata();
         const double nodata = ldr->nodata();
@@ -380,7 +385,7 @@ void ChGeoTiffStack::Impl::addSource(const ChGeoTiffSource& opt) {
             return !std::isfinite(v) || (hasNodata && v == nodata) || v < opt.min_valid;
         });
         if (holes) {
-            src.mask = validityMaskOf(*ldr, pixelMetres, opt.min_valid, false, kFeatherM);
+            src.mask = validityMaskOf(*ldr, pixelMetres, opt.min_valid, false, opt.feather_m);
         }
     }
     sources_.push_back(std::move(src));
@@ -591,8 +596,7 @@ ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::reconstructPointwise(c
     }
     const int width = source.loader->width(), height = source.loader->height();
     const auto& rasterHeights = source.loader->elevation();
-    const bool parallel = util::parallelGrid(count);
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(static) if (parallel)
+#pragma omp parallel for schedule(static) if (count >= util::kParallelMinSamples)
     for (int j = 0; j < side; ++j) {
         const double latitude = lat0 + j * stepLat;
         if (latitude < -90.0 || latitude > 90.0)
@@ -637,8 +641,7 @@ ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::interpolateHeights(
     const auto& rasterHeights = source.loader->elevation();
     const int rasterRows = rows.lastPixel - rows.firstPixel + 1;
     std::vector<double> rowInterpolatedHeights(static_cast<size_t>(rasterRows) * side);
-    const bool parallelRows = util::parallelGrid(rowInterpolatedHeights.size());
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(static) if (parallelRows)
+#pragma omp parallel for schedule(static) if (rowInterpolatedHeights.size() >= util::kParallelMinSamples)
     for (int row = 0; row < rasterRows; ++row) {
         const double* rasterRow = &rasterHeights[static_cast<size_t>(rows.firstPixel + row) * rasterWidth];
         double* outputRow = &rowInterpolatedHeights[static_cast<size_t>(row) * side];
@@ -651,8 +654,7 @@ ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::interpolateHeights(
     }
 
     // Vertical pass: combine four intermediate rows, then discard samples unsupported by valid data.
-    const bool parallelColumns = util::parallelGrid(count);
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(static) if (parallelColumns)
+#pragma omp parallel for schedule(static) if (count >= util::kParallelMinSamples)
     for (int row = 0; row < side; ++row) {
         if (!rows.valid[row])
             continue;

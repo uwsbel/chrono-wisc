@@ -20,11 +20,9 @@
 #include <utility>
 #include <vector>
 
-#include "chrono_planet/core/Parallel.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/procedural/ChCraterLayer.h"
 #include "chrono_planet/procedural/FieldGrid.h"
-#include "chrono_planet/core/FieldHash.h"
 
 namespace chrono {
 namespace planet {
@@ -43,14 +41,9 @@ constexpr double kRimSigmaMax = 0.3;
 constexpr double kReachQ = 1.0 + kRimWidth * kRimSigmaMax;
 // Ejecta apron edge (in radiusFraction), also a crater's farthest reach.
 constexpr double kEjectaQ = 2.0;
-// Central peak diameter and height as fractions of the crater's own, after Pike.
-constexpr double kPeakDiamFrac = 0.22;
-constexpr double kPeakHeightFrac = 0.22;
 // Jitter-grid cell size in crater diameters, and a crater's farthest reach in cells.
 constexpr double kCellDiams = 2.5;
 constexpr double kReachCells = kEjectaQ / (2.0 * kCellDiams);
-// Octave fade bounds in vertices across a crater, gone below the low one and full above the high.
-constexpr double kFadeLoVerts = 2.0, kFadeHiVerts = 4.0;
 
 // Crater profile at radiusFraction = distance / rim radius. Floor term in [-1,0], rim term in [0,1]. Branch-free so the footprint loop vectorizes.
 struct CraterProfile {
@@ -90,7 +83,7 @@ struct ChCraterLayer::Model {
     const OctaveInfo& octave(int octaveIndex) const { return octaves[octaveIndex]; }
     // Octave fade, continuous so neighboring LODs agree.
     double octaveFade(int octaveIndex, double invSpacingDeg) const {
-        return field::resolutionFade(octaves[octaveIndex].diameterDeg * invSpacingDeg, kFadeLoVerts, kFadeHiVerts);
+        return field::resolutionFade(octaves[octaveIndex].diameterDeg * invSpacingDeg, field::kFadeZeroSamples, field::kFadeFullSamples);
     }
     float hash(int gx, int gy, int salt) const { return hash01(gx, gy, seeded(salt, params.seed)); }
 };
@@ -105,7 +98,7 @@ struct CraterInstance {
     double age, preservationFactor;      // fresh to subdued, and the depth/rim multiplier
     double depthKm, rimKm, flatness;
     bool isComplex;
-    double outlineAmplitude, streakAmplitude, invPeakRadiusFraction;
+    double outlineAmplitude, streakAmplitude, invPeakRadiusFraction, peakHeightFraction;
     double cosineHarmonics[6], sineHarmonics[6];   // cos/sin coefficients: outline harmonics 2/3/5, then streak harmonics 5/7/8
     double baseRimWidthFraction;
     double reachKm;   // relief is exactly zero beyond this radius
@@ -140,8 +133,9 @@ struct CraterInstance {
         crater.flatness = crater.isComplex ? std::min(1.0, (diameterKm - p.complex_diameter_km) / p.floor_flattening_km) : 0.0;
         crater.outlineAmplitude = 0.04 + 0.08 * crater.age;                              // lumpy outline, old craters more so
         crater.streakAmplitude = (crater.age < 0.8) ? 0.45 * (1.0 - crater.age) : 0.0;   // ejecta rays, fresh only
-        const double peakRadiusFraction = kPeakDiamFrac * (1.0 + 0.3 * (m.hash(gx, gy, octaveIndex * 13 + 12) - 0.5));
+        const double peakRadiusFraction = p.peak_diameter_ratio * (1.0 + 0.3 * (m.hash(gx, gy, octaveIndex * 13 + 12) - 0.5));
         crater.invPeakRadiusFraction = 1.0 / (peakRadiusFraction * 1.3);
+        crater.peakHeightFraction = p.peak_height_ratio;
         const double harmonicWeights[3] = {0.50, 0.32, 0.18};
         double outlineMax = 1.0;
         for (int k = 0; k < 3; ++k) {
@@ -179,7 +173,7 @@ struct CraterInstance {
         const double ejectaMod = 1.0 + streakAmplitude * streak * std::min(1.0, std::max(0.0, (radiusFraction - 1.0) * 4.0));
         double reliefKm = depthKm * bowl + rimKm * rim * ejectaMod;
         // Central peak, zero for simple craters and past the peak radius.
-        reliefKm += depthKm * kPeakHeightFrac * preservationFactor * flatness * bump(radiusFraction * invPeakRadiusFraction);
+        reliefKm += depthKm * peakHeightFraction * preservationFactor * flatness * bump(radiusFraction * invPeakRadiusFraction);
         return reliefKm;
     }
 };
@@ -215,7 +209,7 @@ std::vector<OctaveCraters> instantiate(const Model& m, double originLonDeg, doub
         out.push_back(std::move(octaveInfo));
     }
     const int jobCount = static_cast<int>(jobs.size());
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(dynamic, 4) if (jobCount >= 64)
+#pragma omp parallel for schedule(dynamic, 4) if (jobCount >= 64)
     for (int t = 0; t < jobCount; ++t) {
         const int octaveIndex = jobs[t].first, gy = jobs[t].second;
         OctaveCraters& octaveInfo = out[octaveIndex];
@@ -292,7 +286,7 @@ ChCraterLayer::ChCraterLayer(const ChPlanetBody& body, const Params& params) {
 
     auto model = std::make_unique<Model>();
     model->params = params;
-    model->kmPerDeg = field::kmPerDeg(body.GetRadius());
+    model->kmPerDeg = body.GetMetersPerDegree() / 1000.0;
     for (size_t i = 0; i < d.size(); ++i) {
         OctaveInfo o;
         o.diameterKm = d[i];

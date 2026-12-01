@@ -83,7 +83,7 @@ int main(int argc, char* argv[]) {
 
     // Command line: flags, then GeoTIFF paths.
     bool use_rocks = true;
-    double gravity = moon::kGravity;
+    double gravity = ChMoon::kGravity;
     std::vector<ChGeoTiffSource> dems;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--no-rocks"))

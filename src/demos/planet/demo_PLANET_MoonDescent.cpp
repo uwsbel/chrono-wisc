@@ -101,7 +101,7 @@ const double draw_heights = 4.0;
 const double draw_min_distance = 5000.0;  // m
 
 // Physics
-const double gravity = moon::kGravity;
+const double gravity = ChMoon::kGravity;
 const double step_size = 1e-3;
 
 // Rigid patch that follows the rover

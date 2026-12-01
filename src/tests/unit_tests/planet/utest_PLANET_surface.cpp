@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -25,10 +26,11 @@
 #include "chrono/core/ChRotation.h"
 
 #include "chrono_planet/ChPlanetSurface.h"
+#include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/geometry/ChRockShape.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
-#include "chrono_planet/planets/moon/ChMoonDem.h"
+#include "chrono_planet/procedural/ChRockLayer.h"
 
 using namespace chrono;
 using namespace chrono::planet;
@@ -54,7 +56,7 @@ double GridPointDifference(const ChPlanetSurface& surface, const ChGeoGrid& grid
 // that resolves kilometer craters and one that resolves boulders. Toward the poles a crater spans more of the
 // longitude lattice it is scattered on, which both evaluations must follow.
 TEST(PlanetSurface, GridMatchesPoints) {
-    const auto surface = moon::CreateSurface();
+    const auto surface = ChMoon().CreateSurface();
     for (double lat : {0.0, 20.19, -45.0, 70.0, -85.0, 89.0}) {
         const double cos_lat = std::cos(lat * CH_DEG_TO_RAD);
         for (double step : {1e-2, 1e-5}) {
@@ -66,14 +68,14 @@ TEST(PlanetSurface, GridMatchesPoints) {
 
 // A grid that crosses the dateline is evaluated sample by sample, to the same heights.
 TEST(PlanetSurface, GridAcrossDateline) {
-    const auto surface = moon::CreateSurface();
+    const auto surface = ChMoon().CreateSurface();
     const ChGeoGrid grid{179.9, 10.0, 0.01, 0.01, 24, 0.01};
     EXPECT_LT(GridPointDifference(*surface, grid, 8), 1e-6);
 }
 
 // The renderer caches the static stage of a tile and re-runs only the dynamic filters when ruts change.
 TEST(PlanetSurface, StaticPlusDynamicIsWhole) {
-    const auto ground = moon::CreateSurface();
+    const auto ground = ChMoon().CreateSurface();
     const double lon = 30.75, lat = 20.19;
     const ChSiteFrame site = ground->MakeSiteFrame(lon, lat);
     auto ruts = chrono_types::make_shared<ChDeformationFilter>(site, 0.05);
@@ -105,11 +107,14 @@ TEST(PlanetSurface, StaticPlusDynamicIsWhole) {
 // A raster laid over a base is read wherever a query meets it, whatever the zoom asked, so a coarse tile and a
 // fine one that meet inside it stand on the same ground.
 TEST(PlanetSurface, DemStackIsOneGroundAtEveryZoom) {
-    if (!moon::IsDemAvailable(moon::Dem::GLOBAL_LOW_RES) || !moon::IsDemAvailable(moon::Dem::APOLLO17_LANDING_SITE))
-        GTEST_SKIP() << "the shipped Moon DEMs are not in " << moon::DataDir();
-    ChPlanetSurface surface(moon::Body());
-    moon::AddDem(surface, moon::Dem::GLOBAL_LOW_RES);
-    moon::AddDem(surface, moon::Dem::APOLLO17_LANDING_SITE);
+    const ChMoon moon;
+    if (!moon.IsDemAvailable(ChMoon::DEM_GLOBAL_LOW_RES) || !moon.IsDemAvailable(ChMoon::DEM_APOLLO17_LANDING_SITE))
+        GTEST_SKIP() << "the shipped Moon DEMs are not in " << moon.GetDataDir();
+    auto stack = chrono_types::make_shared<ChGeoTiffStack>(moon.GetBody());
+    stack->AddSource(moon.GetDemSource(ChMoon::DEM_GLOBAL_LOW_RES));
+    stack->AddSource(moon.GetDemSource(ChMoon::DEM_APOLLO17_LANDING_SITE));
+    ChPlanetSurface surface(moon.GetBody());
+    surface.SetSampler(stack);
     const double lon = 30.75, lat = 20.19;
     const auto reference = surface.GetDataElevation(lon, lat, 15);
     ASSERT_TRUE(reference.has_value());
@@ -134,9 +139,12 @@ TEST(PlanetSurface, RootTilesMustCoverTheBody) {
 // Each rock shape has unit radius, so a rock's radius is its scale, and its hull and vertical extents describe the
 // mesh that is drawn.
 TEST(PlanetSurface, RockShapesAreUnitSized) {
-    for (int id = 0; id < ChRockShape::kCount; ++id) {
-        const ChRockShape& shape = ChRockShape::Get(id);
-        EXPECT_EQ(&shape, &ChRockShape::Get(id + ChRockShape::kCount));
+    const auto library = ChRockShapeLibrary::GetDefault();
+    const int count = static_cast<int>(library->GetNumShapes());
+    EXPECT_EQ(count, 12);
+    for (int id = 0; id < count; ++id) {
+        const ChRockShape& shape = library->GetShape(id);
+        EXPECT_EQ(&shape, &library->GetShape(id + count));
 
         const auto& vertices = shape.GetMesh()->GetCoordsVertices();
         ASSERT_FALSE(vertices.empty());
@@ -161,4 +169,40 @@ TEST(PlanetSurface, RockShapesAreUnitSized) {
         EXPECT_NEAR(height_flipped, height, 1e-9);
         EXPECT_NEAR(below_flipped, height - below, 1e-9);
     }
+}
+
+// Ruts fade out of queries too coarse to carry them, between spacings the filter lets the caller set.
+TEST(PlanetSurface, RutFadeSpacingsCanBeSet) {
+    const ChPlanetBody body = ChMoon().GetBody();
+    const ChSiteFrame site(body, 30.75, 20.19, 0.0);
+    ChDeformationFilter ruts(site, 0.02);
+    ruts.SetDeltas({{ChVector2i(0, 0), -0.03}});
+    const double node_deg = 0.02 / body.GetMetersPerDegree();
+
+    // A query 3 node spacings apart is halfway through the default fade, from 2 to 4 node spacings
+    const double halfway = ruts.Apply(30.75, 20.19, 3 * node_deg, 0.0);
+    EXPECT_LT(halfway, -0.001);
+    EXPECT_GT(halfway, -0.029);
+
+    ruts.SetFadeSpacings(4.0, 8.0);
+    EXPECT_NEAR(ruts.Apply(30.75, 20.19, 3 * node_deg, 0.0), -0.03, 1e-9);  // now applied in full
+
+    EXPECT_THROW(ruts.SetFadeSpacings(4.0, 4.0), std::invalid_argument);
+    EXPECT_THROW(ruts.SetFadeSpacings(0.0, 4.0), std::invalid_argument);
+}
+
+// The rock layer's bed and burial parameters are checked, and the burial depth follows min_bury.
+TEST(PlanetSurface, RockLayerParameters) {
+    const ChPlanetBody body = ChMoon().GetBody();
+    ChRockLayer::Params params;
+    params.coverage = 0.03;
+    ChRockInstance rock;
+    rock.radiusM = 0.5f;
+    rock.buryFrac = 0.0f;
+    EXPECT_NEAR(ChRockLayer(body, params).GetCenterRise(rock, 0.4, 0.8), 0.4 - 0.10, 1e-12);
+    params.min_bury = 0.25;
+    EXPECT_NEAR(ChRockLayer(body, params).GetCenterRise(rock, 0.4, 0.8), 0.4 - 0.25, 1e-12);
+
+    params.bed_radius = 2.0;  // past what the layer's neighbor search covers
+    EXPECT_THROW(ChRockLayer(body, params), std::invalid_argument);
 }

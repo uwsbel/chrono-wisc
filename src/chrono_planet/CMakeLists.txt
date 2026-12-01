@@ -50,6 +50,8 @@ set(Chrono_PLANET_FILES
     ChPlanetBody.cpp
     ChPlanetSurface.h
     ChPlanetSurface.cpp
+    ChPlanetTerrainFile.h
+    ChPlanetTerrainFile.cpp
     ChPlanetVisualMesh.h
     ChPlanetVisualMesh.cpp
     ChSiteFrame.h
@@ -59,14 +61,9 @@ set(Chrono_PLANET_FILES
 source_group("" FILES ${Chrono_PLANET_FILES})
 
 set(Chrono_PLANET_CORE_FILES
-    core/FieldHash.h
-    core/MathUtil.h
-    core/MathUtil.cpp
-    core/Parallel.h
     core/Perlin.h
     core/Perlin.cpp
-    core/SphereMath.h
-    core/SphereMath.cpp
+    core/PlanetMath.h
 )
 source_group("core" FILES ${Chrono_PLANET_CORE_FILES})
 
@@ -125,6 +122,10 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChExposureField.cpp
     procedural/ChCraterLayer.h
     procedural/ChCraterLayer.cpp
+    procedural/ChRockEnrichment.h
+    procedural/ChRockEnrichment.cpp
+    procedural/ChRockField.h
+    procedural/ChRockField.cpp
     procedural/ChRockLayer.h
     procedural/ChRockLayer.cpp
     procedural/ChRoughnessLayer.h
@@ -139,8 +140,8 @@ source_group("procedural" FILES ${Chrono_PLANET_PROCEDURAL_FILES})
 set(Chrono_PLANET_PLANETS_FILES
     planets/moon/ChMoon.h
     planets/moon/ChMoon.cpp
-    planets/moon/ChMoonDem.h
-    planets/moon/ChMoonDem.cpp
+    planets/ChPlanetPreset.h
+    planets/ChPlanetPreset.cpp
 )
 source_group("planets" FILES ${Chrono_PLANET_PLANETS_FILES})
 

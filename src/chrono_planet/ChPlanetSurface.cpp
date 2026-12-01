@@ -19,8 +19,7 @@
 #include "chrono/core/ChTypes.h"
 
 #include "chrono_planet/ChPlanetSurface.h"
-#include "chrono_planet/core/Parallel.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 
 namespace chrono {
 namespace planet {
@@ -31,21 +30,6 @@ ChPlanetSurface::ChPlanetSurface(const ChPlanetBody& body, int zoom)
       m_zoom(zoom) {}
 
 ChPlanetSurface::~ChPlanetSurface() = default;
-
-void ChPlanetSurface::AddGeoTiff(const ChGeoTiffSource& source) {
-    auto stack = GetGeoTiffStack();
-    if (!stack) {
-        if (m_sampler)
-            throw std::logic_error("ChPlanetSurface::AddGeoTiff: the sampler is not a GeoTIFF stack");
-        stack = chrono_types::make_shared<ChGeoTiffStack>(m_body);
-        m_sampler = stack;
-    }
-    stack->AddSource(source);
-}
-
-std::shared_ptr<ChGeoTiffStack> ChPlanetSurface::GetGeoTiffStack() const {
-    return std::dynamic_pointer_cast<ChGeoTiffStack>(m_sampler);
-}
 
 void ChPlanetSurface::SetFilterChain(std::shared_ptr<ChFilterChain> chain) {
     m_filters = chain ? std::move(chain) : chrono_types::make_shared<ChFilterChain>();
@@ -96,8 +80,7 @@ void ChPlanetSurface::ApplyFilters(const std::vector<const ChSurfaceFilter*>& fi
         for (const ChSurfaceFilter* f : filters)
             f->ApplyGrid(wrapped, out);
     } else {
-        const bool par = util::parallelGrid(static_cast<size_t>(n) * n);
-#pragma omp parallel for num_threads(util::parallelThreads()) schedule(dynamic, 64) if (par)
+#pragma omp parallel for schedule(dynamic, 64) if (static_cast<size_t>(n) * n >= util::kParallelMinSamples)
         for (int j = 0; j < n; ++j) {
             const double lat = grid.lat0 + j * grid.step_lat;
             for (int i = 0; i < n; ++i) {

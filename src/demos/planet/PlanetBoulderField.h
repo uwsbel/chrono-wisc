@@ -39,7 +39,7 @@
 
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChSiteFrame.h"
-#include "chrono_planet/procedural/ChRockLayer.h"
+#include "chrono_planet/procedural/ChRockField.h"
 #include "chrono_planet/geometry/ChRockShape.h"
 
 /// Procedural boulders as fixed collision bodies around a moving position.
@@ -54,11 +54,19 @@ class PlanetBoulderField {
         : m_sys(sys),
           m_surface(std::move(surface)),
           m_site(site),
-          m_rocks(m_surface->FindFilter<chrono::planet::ChRockLayer>()),
+          m_rocks(m_surface->FindFilter<chrono::planet::ChRockField>()),
+          m_shapes(chrono::planet::ChRockShapeLibrary::GetDefault()),
           m_material(std::move(material)),
           m_min_radius(min_radius) {
         m_color = chrono::ChColor(0.36f, 0.34f, 0.32f);
     }
+
+    /// Set what places the rocks (default: the first ChRockField among the surface's filters), for a field that is
+    /// not one of the surface's filters.
+    void SetRockField(std::shared_ptr<chrono::planet::ChRockField> rocks) { m_rocks = std::move(rocks); }
+
+    /// Set the shapes of rocks created after this call (default: ChRockShapeLibrary::GetDefault()).
+    void SetShapes(std::shared_ptr<const chrono::planet::ChRockShapeLibrary> shapes) { m_shapes = std::move(shapes); }
 
     /// Set the color of rocks created after this call (default: a dark regolith grey).
     void SetColor(const chrono::ChColor& color) { m_color = color; }
@@ -86,7 +94,7 @@ class PlanetBoulderField {
 
         // Bounding lon/lat rectangle of the disc, padded by the largest rock so nothing on the rim is missed.
         if (!m_rocks)
-            return 0;  // the surface has no rock layer
+            return 0;  // the surface has no rock field
         const double reach = radius + m_rocks->GetMaxRadius();
         const double dlat = reach / m_surface->GetBody().GetMetersPerDegree();
         const double dlon = dlat / std::max(std::cos(lat * chrono::CH_PI / 180.0), 0.05);
@@ -118,17 +126,17 @@ class PlanetBoulderField {
   private:
     /// A fixed body carrying the rock's shape, scaled to its size: the mesh for drawing and a convex hull for contact.
     std::shared_ptr<chrono::ChBody> MakeBoulder(const chrono::planet::ChRockInstance& rock) const {
-        const chrono::planet::ChRockShape& rock_shape = chrono::planet::ChRockShape::Get(rock.meshId);
+        const chrono::planet::ChRockShape& rock_shape = m_shapes->GetShape(rock.meshId);
         const double r = rock.radiusM;
 
         // Orientation in the local ENU frame, which is the site frame
-        const chrono::ChQuaterniond rot = chrono::planet::ChRockLayer::GetOrientation(rock);
+        const chrono::ChQuaterniond rot = rock.GetOrientation();
 
         // Rest the rock on the surface (which includes its plinth) and bury it by its bury fraction.
         double below, height;
         rock_shape.GetVerticalExtents(rot, below, height);
         const double ground = m_surface->GetElevation(rock.lonDeg, rock.latDeg) - m_site.GetOriginElevation();
-        const double rise = chrono::planet::ChRockLayer::GetCenterRise(rock, below * r, height * r);
+        const double rise = m_rocks->GetCenterRise(rock, below * r, height * r);
         chrono::ChVector3d pos = m_site.ToLocal(rock.lonDeg, rock.latDeg, 0.0);
         pos.z() = ground + rise;
 
@@ -166,7 +174,8 @@ class PlanetBoulderField {
     chrono::ChSystem* m_sys;
     std::shared_ptr<const chrono::planet::ChPlanetSurface> m_surface;
     chrono::planet::ChSiteFrame m_site;
-    std::shared_ptr<chrono::planet::ChRockLayer> m_rocks;  ///< the surface's rock layer, if any
+    std::shared_ptr<chrono::planet::ChRockField> m_rocks;  ///< what places the rocks: the surface's rock field, if any
+    std::shared_ptr<const chrono::planet::ChRockShapeLibrary> m_shapes;  ///< the shapes they take
     std::shared_ptr<chrono::ChContactMaterial> m_material;
     double m_min_radius;
     chrono::ChColor m_color;

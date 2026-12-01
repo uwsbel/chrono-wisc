@@ -1,6 +1,7 @@
 set(TESTS
     utest_PLANET_surface
     utest_PLANET_quadtree
+    utest_PLANET_extension
 )
 
 list(APPEND LIBS Chrono_core)

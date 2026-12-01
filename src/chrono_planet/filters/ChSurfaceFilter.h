@@ -66,6 +66,31 @@ class CH_PLANET_API ChSurfaceFilter {
     /// The next change version, for GetChanges implementations. Thread-safe; never returns 0.
     static std::uint64_t NextVersion();
 
+    /// For a filter built on other filters: add those to `children`. A search for a filter of some type
+    /// (ChPlanetSurface::FindFilter) looks through them. Default: none.
+    virtual void GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const {}
+
+    /// The filters whose application, one after the other, equals this filter's. Default: this filter itself. A
+    /// filter that only applies others in sequence, as ChFilterChain does, lists them instead, so that a surface can
+    /// cache everything before the first dynamic one.
+    virtual void Flatten(std::vector<const ChSurfaceFilter*>& out) const { out.push_back(this); }
+
+    /// `filter` if it is of type T, else the first filter of that type among those it is built on, searched
+    /// depth-first, or null.
+    template <class T>
+    static std::shared_ptr<T> FindIn(const std::shared_ptr<ChSurfaceFilter>& filter) {
+        if (!filter)
+            return nullptr;
+        if (auto typed = std::dynamic_pointer_cast<T>(filter))
+            return typed;
+        std::vector<std::shared_ptr<ChSurfaceFilter>> children;
+        filter->GetChildren(children);
+        for (const auto& child : children)
+            if (auto found = FindIn<T>(child))
+                return found;
+        return nullptr;
+    }
+
     /// True for filters whose output changes at run time. A surface evaluates everything before its first
     /// dynamic filter once per tile and caches it, so a change re-runs only the dynamic filter and those
     /// after it. Filters that override GetChanges should return true.
@@ -73,7 +98,7 @@ class CH_PLANET_API ChSurfaceFilter {
 };
 
 /// An ordered chain of filters, applied first to last. A chain is itself a filter, so chains nest:
-/// a preset chain (for example moon::FilterChain()) can be extended, or appended to another chain.
+/// a preset's chain (ChPlanetPreset::CreateFilterChain) can be extended, or appended to another chain.
 class CH_PLANET_API ChFilterChain : public ChSurfaceFilter {
   public:
     ChFilterChain() = default;
@@ -91,16 +116,12 @@ class CH_PLANET_API ChFilterChain : public ChSurfaceFilter {
     size_t GetNumFilters() const { return m_filters.size(); }
     const std::vector<std::shared_ptr<ChSurfaceFilter>>& GetFilters() const { return m_filters; }
 
-    /// First filter of the given type, searching nested chains depth-first, or null.
+    /// First filter of the given type, searching depth-first the filters each is built on, or null.
     template <class T>
     std::shared_ptr<T> Find() const {
-        for (const auto& f : m_filters) {
-            if (auto typed = std::dynamic_pointer_cast<T>(f))
-                return typed;
-            if (auto chain = std::dynamic_pointer_cast<ChFilterChain>(f))
-                if (auto found = chain->Find<T>())
-                    return found;
-        }
+        for (const auto& f : m_filters)
+            if (auto found = FindIn<T>(f))
+                return found;
         return nullptr;
     }
 
@@ -109,8 +130,9 @@ class CH_PLANET_API ChFilterChain : public ChSurfaceFilter {
     virtual std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const override;
     virtual bool IsDynamic() const override;
 
+    virtual void GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const override;
     /// The filters this chain applies, in order, with nested chains expanded.
-    void Flatten(std::vector<const ChSurfaceFilter*>& out) const;
+    virtual void Flatten(std::vector<const ChSurfaceFilter*>& out) const override;
 
   private:
     std::vector<std::shared_ptr<ChSurfaceFilter>> m_filters;
@@ -171,6 +193,7 @@ class CH_PLANET_API ChRegionFilter : public ChSurfaceFilter {
     virtual void ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
     virtual std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const override;
     virtual bool IsDynamic() const override { return m_filter->IsDynamic(); }
+    virtual void GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const override { children.push_back(m_filter); }
 
   private:
     std::shared_ptr<ChSurfaceFilter> m_filter;

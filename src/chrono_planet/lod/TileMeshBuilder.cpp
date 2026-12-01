@@ -4,17 +4,28 @@
 #include <array>
 #include <cmath>
 
-#include "chrono_planet/core/MathUtil.h"
-#include "chrono_planet/core/Parallel.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/ChLevelOfDetail.h"
 #include "chrono_planet/ChPlanetSurface.h"
-#include "chrono_planet/core/SphereMath.h"
 #include "chrono_planet/lod/SphericalCoordinates.h"
 
 namespace chrono {
 namespace planet {
 
-using namespace util;
+namespace {
+
+// Vertex v of a flat array of x, y, z triples.
+ChVector3d at(const std::vector<double>& xyz, size_t v) {
+    return ChVector3d(xyz[v * 3], xyz[v * 3 + 1], xyz[v * 3 + 2]);
+}
+
+// The direction of a vector, or the vector itself if it is too short to have one.
+ChVector3d unit(const ChVector3d& v) {
+    const double length = v.Length();
+    return length > 1e-8 ? ChVector3d(v.x() / length, v.y() / length, v.z() / length) : v;
+}
+
+}  // namespace
 
 int MeshTopology::divisions(int level) { return ChLevelOfDetail::GetDivisions(level); }
 
@@ -88,9 +99,9 @@ Mesh TileMeshBuilder::build(const Boundary& bounds, int level, TileHeightCache* 
     const double skirtDepthM = skirtDepthForLevel(level);
     Mesh mesh;
     mesh.level = level;
-    mesh.centerX = geometry.centerM.x;
-    mesh.centerY = geometry.centerM.y;
-    mesh.centerZ = geometry.centerM.z;
+    mesh.centerX = geometry.centerM.x();
+    mesh.centerY = geometry.centerM.y();
+    mesh.centerZ = geometry.centerM.z();
     mesh.minElevation = geometry.minElevationM;
     mesh.maxElevation = geometry.maxElevationM;
     mesh.radius = boundingRadiusM(fine.positionsM, geometry.centerM, skirtDepthM);
@@ -155,18 +166,18 @@ TileMeshBuilder::GeometrySummary TileMeshBuilder::summarizeGeometry(const std::v
         maxElev = std::max(maxElev, e);
         minElev = std::min(minElev, e);
     }
-    return {{cx / double(gridCount), cy / double(gridCount), cz / double(gridCount)}, minElev, maxElev};
+    return {ChVector3d(cx / double(gridCount), cy / double(gridCount), cz / double(gridCount)), minElev, maxElev};
 }
 
 std::vector<float> TileMeshBuilder::packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
-                                                    const Vec3& centerM, double skirtDepthM) {
+                                                    const ChVector3d& centerM, double skirtDepthM) {
     const size_t gridCount = static_cast<size_t>(fine.side) * fine.side;
     std::vector<float> vertices((gridCount + 4 * fine.side) * Mesh::kFloatsPerVertex);
     {
         for (int j = 0; j < fine.side; ++j) {
             for (int i = 0; i < fine.side; ++i) {
                 const size_t v = static_cast<size_t>(j) * fine.side + i;
-                const Vec3 positionM = Vec3::from(&fine.positionsM[v * 3]);
+                const ChVector3d positionM = at(fine.positionsM, v);
                 writeVertex(vertices, v, {positionM - centerM, {fine.slopes[v * 2], fine.slopes[v * 2 + 1]}, {fine.uv[v * 2], fine.uv[v * 2 + 1]}, parentPositionAt(fine, parent, j, i) - centerM, parentSlopeAt(fine, parent, j, i)});
             }
         }
@@ -177,7 +188,7 @@ std::vector<float> TileMeshBuilder::packVertices(const FineGrid& fine, const std
         auto skirt = [&](auto&& gridIndexAt) {
             for (int k = 0; k < n; ++k) {
                 const size_t src = gridIndexAt(k);
-                const Vec3 skirtPositionM = (SphericalTraits::skirtVertex(Vec3::from(&fine.positionsM[src * 3]), skirtDepthM) - centerM);
+                const ChVector3d skirtPositionM = SphericalTraits::skirtVertex(at(fine.positionsM, src), skirtDepthM) - centerM;
                 const Slope2 slope{fine.slopes[src * 2], fine.slopes[src * 2 + 1]};
                 writeVertex(vertices, dst++, {skirtPositionM, slope, {fine.uv[src * 2], fine.uv[src * 2 + 1]}, skirtPositionM, slope});
             }
@@ -190,12 +201,12 @@ std::vector<float> TileMeshBuilder::packVertices(const FineGrid& fine, const std
     return vertices;
 }
 
-double TileMeshBuilder::boundingRadiusM(const std::vector<double>& positionsM, const Vec3& centerM, double skirtDepthM) {
+double TileMeshBuilder::boundingRadiusM(const std::vector<double>& positionsM, const ChVector3d& centerM, double skirtDepthM) {
     double radiusSquaredM2 = 0.0;
     for (size_t vertex = 0; vertex < positionsM.size() / 3; ++vertex) {
-        const double dx = positionsM[vertex * 3] - centerM.x;
-        const double dy = positionsM[vertex * 3 + 1] - centerM.y;
-        const double dz = positionsM[vertex * 3 + 2] - centerM.z;
+        const double dx = positionsM[vertex * 3] - centerM.x();
+        const double dy = positionsM[vertex * 3 + 1] - centerM.y();
+        const double dz = positionsM[vertex * 3 + 2] - centerM.z();
         radiusSquaredM2 = std::max(radiusSquaredM2, dx * dx + dy * dy + dz * dz);
     }
     return std::sqrt(radiusSquaredM2) + skirtDepthM;
@@ -210,26 +221,35 @@ std::vector<double> TileMeshBuilder::smoothNormals(const std::vector<double>& po
             const size_t tl = static_cast<size_t>(j) * side + i, tr = tl + 1, bl = tl + side, br = bl + 1;
             const size_t tris[2][3] = {{tl, bl, tr}, {tr, bl, br}};
             for (const auto& t : tris) {
-                const Vec3 a = Vec3::from(&positionsM[t[0] * 3]);
+                const ChVector3d a = at(positionsM, t[0]);
                 // j grows north, i grows east.
-                const Vec3 faceNormal = cross(Vec3::from(&positionsM[t[2] * 3]) - a, Vec3::from(&positionsM[t[1] * 3]) - a);
+                const ChVector3d faceNormal = Vcross(at(positionsM, t[2]) - a, at(positionsM, t[1]) - a);
                 for (size_t k : t) {
-                    (Vec3::from(&out[k * 3]) + faceNormal).store(&out[k * 3]);
+                    out[k * 3] += faceNormal.x();
+                    out[k * 3 + 1] += faceNormal.y();
+                    out[k * 3 + 2] += faceNormal.z();
                 }
             }
         }
     }
     for (size_t v = 0; v < out.size() / 3; ++v) {
-        normalize(Vec3::from(&out[v * 3])).store(&out[v * 3]);
+        const ChVector3d normal = unit(at(out, v));
+        out[v * 3] = normal.x();
+        out[v * 3 + 1] = normal.y();
+        out[v * 3 + 2] = normal.z();
     }
     return out;
 }
 
 // A normal expressed as east/north rise over its own up component.
-TileMeshBuilder::Slope2 TileMeshBuilder::slopeAt(const Vec3& positionM, const Vec3& normal) {
-    const EnuFrame frame = SphericalTraits::frameAt(positionM);
-    const double upComponent = std::max(dot(normal, frame.up), 0.05);
-    return {dot(normal, frame.east) / upComponent, dot(normal, frame.north) / upComponent};
+TileMeshBuilder::Slope2 TileMeshBuilder::slopeAt(const ChVector3d& positionM, const ChVector3d& normal) {
+    // East, north and up at the position, with +x as east on the polar axis
+    const ChVector3d up = unit(positionM);
+    ChVector3d east = Vcross(ChVector3d(0.0, 0.0, 1.0), up);
+    east = Vdot(east, east) > 1e-8 ? unit(east) : ChVector3d(1.0, 0.0, 0.0);
+    const ChVector3d north = Vcross(up, east);
+    const double upComponent = std::max(Vdot(normal, up), 0.05);
+    return {Vdot(normal, east) / upComponent, Vdot(normal, north) / upComponent};
 }
 
 // Per-vertex slope of the smoothed grid normal.
@@ -239,20 +259,19 @@ std::vector<double> TileMeshBuilder::slopesFor(const std::vector<double>& positi
     const size_t count = static_cast<size_t>(side) * side;
     outSlope2.resize(count * 2);
     for (size_t v = 0; v < count; ++v) {
-        const Slope2 slope = slopeAt(Vec3::from(&positionsM[v * 3]), Vec3::from(&normals[v * 3]));
+        const Slope2 slope = slopeAt(at(positionsM, v), at(normals, v));
         outSlope2[v * 2] = slope.east;
         outSlope2[v * 2 + 1] = slope.north;
     }
     return outSlope2;
 }
 
-Vec3 TileMeshBuilder::parentPositionAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column) {
+ChVector3d TileMeshBuilder::parentPositionAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column) {
     if (!parent) {
-        return Vec3::from(&fine.positionsM[(static_cast<size_t>(row) * fine.side + column) * 3]);
+        return at(fine.positionsM, static_cast<size_t>(row) * fine.side + column);
     }
-    return {parentComponentAt(*parent, parent->positionsM, 3, row, column, 0),
-            parentComponentAt(*parent, parent->positionsM, 3, row, column, 1),
-            parentComponentAt(*parent, parent->positionsM, 3, row, column, 2)};
+    return ChVector3d(parentComponentAt(*parent, parent->positionsM, 3, row, column, 0), parentComponentAt(*parent, parent->positionsM, 3, row, column, 1),
+                      parentComponentAt(*parent, parent->positionsM, 3, row, column, 2));
 }
 
 TileMeshBuilder::Slope2 TileMeshBuilder::parentSlopeAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column) {
@@ -283,10 +302,10 @@ double TileMeshBuilder::parentComponentAt(const ParentLattice& parent, const std
 
 void TileMeshBuilder::writeVertex(std::vector<float>& vertices, size_t vertexIndex, const VertexSample& sample) {
     float* output = &vertices[vertexIndex * Mesh::kFloatsPerVertex];
-    auto writePosition = [&output](const Vec3& positionM) {
-        *output++ = static_cast<float>(positionM.x);
-        *output++ = static_cast<float>(positionM.y);
-        *output++ = static_cast<float>(positionM.z);
+    auto writePosition = [&output](const ChVector3d& positionM) {
+        *output++ = static_cast<float>(positionM.x());
+        *output++ = static_cast<float>(positionM.y());
+        *output++ = static_cast<float>(positionM.z());
     };
     auto writeSlope = [&output](Slope2 slope) {
         *output++ = static_cast<float>(slope.east);

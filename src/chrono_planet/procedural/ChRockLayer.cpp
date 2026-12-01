@@ -18,12 +18,10 @@
 #include <optional>
 #include <stdexcept>
 
-#include "chrono_planet/core/Parallel.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/core/Perlin.h"
-#include "chrono_planet/core/SphereMath.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
 #include "chrono_planet/procedural/FieldGrid.h"
-#include "chrono_planet/core/FieldHash.h"
 
 namespace chrono {
 namespace planet {
@@ -34,23 +32,14 @@ using field::seeded;
 
 namespace {
 
-// Bedding, the shallow plinth a rock sits in, a capped fraction of the radius tall and kBeddingRadiusFrac wider.
-constexpr double kBeddingRiseFrac = 0.12;
-constexpr double kBeddingRadiusFrac = 1.45;
-constexpr double kBeddingMaxRiseM = 0.30;
 // Jitter-grid cell size in diameters of the class's largest rock.
 constexpr double kCellDiams = 3.0;
-// A plinth's farthest reach in cells, a bound on kBeddingRadiusFrac over twice kCellDiams.
+// A bed's farthest reach in cells: Params::bed_radius may be at most 2 kCellDiams times this.
 constexpr double kReachCells = 0.25;
 // Neighbor cells whose near edge is farther than this from a point are skipped, generous over kReachCells.
 constexpr double kSkipCells = 0.4;
-// Plinth footprint in rock diameters for the octave fade, and the fade bounds in vertices across it.
+// Bed footprint in rock diameters, for the octave fade.
 constexpr double kFadeDiams = 1.2;
-constexpr double kFadeLoVerts = 2.0, kFadeHiVerts = 4.0;
-// Least burial depth (meters), so the mesh dipping between vertices cannot show daylight under an edge.
-constexpr double kMinBuryM = 0.10;
-// Lean off vertical, squared to skew toward upright.
-constexpr double kMaxTiltRad = 0.60;
 // Floor on cos(lat) for the per-cell density, looser than the grid walkers' so polar cells still thin out.
 constexpr double kMinCellCosLat = 0.02;
 
@@ -71,7 +60,7 @@ struct Octave {
 double binDensityPerM2(double coverage, double qa, double qb, double minDiameterM, double maxDiameterM) {
     const double exponentialDecay = qa + qb / coverage;
     const auto densityAtDiameter = [&](double diameterM) {
-        return (4.0 * coverage * exponentialDecay / util::kPi) *
+        return (4.0 * coverage * exponentialDecay / CH_PI) *
                std::exp(-exponentialDecay * diameterM) / (diameterM * diameterM);
     };
     constexpr int kSteps = 64;   // even
@@ -86,10 +75,10 @@ double binDensityPerM2(double coverage, double qa, double qb, double minDiameter
 // A rock's plinth, squared reach and rise, hoisted out of the per-sample evaluation.
 struct Bedding {
     double radiusSquaredM2, riseM;
-    explicit Bedding(double radiusM) {
-        const double radiusMWithBedding = kBeddingRadiusFrac * radiusM;
+    Bedding(const ChRockLayer::Params& params, double radiusM) {
+        const double radiusMWithBedding = params.bed_radius * radiusM;
         radiusSquaredM2 = radiusMWithBedding * radiusMWithBedding;
-        riseM = std::min(kBeddingMaxRiseM, kBeddingRiseFrac * radiusM);
+        riseM = std::min(params.bed_max_rise, params.bed_rise * radiusM);
     }
     // Relief in meters at a squared distance in square meters from the center. Straight-line so a footprint row vectorizes.
     double reliefMAtDistanceSquared(double distanceSquaredM2) const {
@@ -126,41 +115,17 @@ struct ChRockLayer::Model {
         if (params.patch_share < 1) {
             n = -1.0 + params.patch_share * (n + 1.0);
         }
-        if (params.bedrock) {
-            n += 0.5 * params.bedrock->GetExposureNear(lonDeg, latDeg) * (1.0 - n);
-        }
-        if (params.craters && params.ejecta_diameter > 0) {
-            n += ejectaAt(lonDeg, latDeg) * (1.0 - n);
+        for (const auto& reason : params.enrichment) {
+            n += reason->GetEnrichment(lonDeg, latDeg) * (1.0 - n);
         }
         return std::clamp(static_cast<int>(0.5 * (n + 1.0) * levels), 0, levels - 1);
     }
-    // How far a point is among the blocks a crater threw out, in [0, 1]: the most of the craters round it. 1 from the
-    // center to the rim of a newly made one, falling to 0 at ejecta_reach radii, and with its freshness to 0 at 0.7.
-    double ejectaAt(double lonDeg, double latDeg) const {
-        const double mPerDeg = kmPerDeg * 1000.0, cosLat = util::cosLatClamped(latDeg);
-        const double largestM = 1000.0 * params.craters->GetParams().diameters_km.front();
-        const double reachLatDeg = params.ejecta_reach * 0.5 * largestM / mPerDeg, reachLonDeg = reachLatDeg / cosLat;
-        double most = 0.0;
-        for (const ChCraterInstance& crater : params.craters->Query(lonDeg - reachLonDeg, latDeg - reachLatDeg, lonDeg + reachLonDeg,
-                                                                   latDeg + reachLatDeg, params.ejecta_diameter)) {
-            const double fresh = util::smoothstep01(std::clamp((crater.freshness - 0.7) / 0.2, 0.0, 1.0));
-            if (fresh <= most) {
-                continue;
-            }
-            const double east = (lonDeg - crater.lonDeg) * cosLat * mPerDeg, north = (latDeg - crater.latDeg) * mPerDeg;
-            const double radii = std::sqrt(east * east + north * north) / (0.5 * crater.diameterM);
-            const double near = std::clamp((params.ejecta_reach - radii) / (params.ejecta_reach - 1.0), 0.0, 1.0);
-            most = std::max(most, fresh * near);
-        }
-        return most;
-    }
-
     int count() const { return static_cast<int>(octaves.size()); }
     float hash(int gx, int gy, int salt) const { return hash01(gx, gy, seeded(salt, params.seed)); }
 
     // Bedding octave fade, gated on the plinth's footprint.
     double beddingFade(int octaveIndex, double invSpacingDeg) const {
-        return field::resolutionFade(octaves[octaveIndex].diameterDeg * kFadeDiams * invSpacingDeg, kFadeLoVerts, kFadeHiVerts);
+        return field::resolutionFade(octaves[octaveIndex].diameterDeg * kFadeDiams * invSpacingDeg, field::kFadeZeroSamples, field::kFadeFullSamples);
     }
 
     // One rock's placement, a pure function of (octave, gx, gy). Returns nullopt if the cell holds no rock.
@@ -190,12 +155,12 @@ struct ChRockLayer::Model {
         rock.radiusM = static_cast<float>(0.5 * diameterM);
         rock.sizeClass = static_cast<std::uint8_t>(octaveIndex);
 
-        rock.yawRad = static_cast<float>(util::kTwoPi * hash(gx, gy, octaveIndex * 29 + 110));
+        rock.yawRad = static_cast<float>(CH_2PI * hash(gx, gy, octaveIndex * 29 + 110));
         const double tiltSample = hash(gx, gy, octaveIndex * 29 + 111);
-        rock.tiltRad = static_cast<float>(kMaxTiltRad * tiltSample * tiltSample);
-        rock.tiltAzRad = static_cast<float>(util::kTwoPi * hash(gx, gy, octaveIndex * 29 + 112));
+        rock.tiltRad = static_cast<float>(params.max_tilt * tiltSample * tiltSample);   // squared, to skew toward upright
+        rock.tiltAzRad = static_cast<float>(CH_2PI * hash(gx, gy, octaveIndex * 29 + 112));
         rock.buryFrac = static_cast<float>(0.15 + 0.25 * hash(gx, gy, octaveIndex * 29 + 113));
-        // Resolved modulo ChRockShape::kCount by the consumer.
+        // Resolved modulo the number of shapes by the consumer.
         rock.meshId = static_cast<std::uint16_t>(hash(gx, gy, octaveIndex * 29 + 114) * 65535.f);
         return rock;
     }
@@ -213,12 +178,20 @@ ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) {
         throw std::invalid_argument("ChRockLayer: coverage must lie in [0, 1)");
     if (!(params.coverage_spread >= 1) || !(params.patch_size > 0))
         throw std::invalid_argument("ChRockLayer: coverage_spread must be at least 1 and patch_size positive");
-    if (!(params.patch_share >= 0 && params.patch_share <= 1) || !(params.ejecta_diameter >= 0) || !(params.ejecta_reach > 1))
-        throw std::invalid_argument("ChRockLayer: patch_share must lie in [0, 1], ejecta_diameter not be negative and ejecta_reach be over 1");
+    if (!(params.patch_share >= 0 && params.patch_share <= 1))
+        throw std::invalid_argument("ChRockLayer: patch_share must lie in [0, 1]");
+    for (const auto& reason : params.enrichment)
+        if (!reason)
+            throw std::invalid_argument("ChRockLayer: enrichment holds a null entry");
+
+    if (!(params.bed_rise >= 0) || !(params.bed_max_rise >= 0) || !(params.bed_radius >= 1 && params.bed_radius <= 2 * kCellDiams * kReachCells))
+        throw std::invalid_argument("ChRockLayer: bed_rise and bed_max_rise must not be negative, and bed_radius lie in [1, 1.5]");
+    if (!(params.min_bury >= 0) || !(params.max_tilt >= 0 && params.max_tilt <= CH_PI_2))
+        throw std::invalid_argument("ChRockLayer: min_bury must not be negative, and max_tilt lie in [0, pi/2]");
 
     auto model = std::make_unique<Model>();
     model->params = params;
-    model->kmPerDeg = field::kmPerDeg(body.GetRadius());
+    model->kmPerDeg = body.GetMetersPerDegree() / 1000.0;
     model->levels = params.coverage_spread > 1 ? kLevels : 1;
     model->patchScale = static_cast<float>(body.GetRadius() / params.patch_size);
     // With no coverage there are no rocks at all, so no classes to walk.
@@ -305,30 +278,9 @@ std::vector<ChRockInstance> ChRockLayer::Query(double minLonDeg, double minLatDe
     return out;
 }
 
-ChQuaterniond ChRockLayer::GetOrientation(const ChRockInstance& rock) {
-    // Yaw about the local up, then a lean about a horizontal axis. Double trig keeps the quaternion unit.
-    const double halfYawRad = 0.5 * static_cast<double>(rock.yawRad);
-    const double halfTiltRad = 0.5 * static_cast<double>(rock.tiltRad);
-    const double tiltAzimuthRad = static_cast<double>(rock.tiltAzRad);
-    const double sinHalfYaw = std::sin(halfYawRad), cosHalfYaw = std::cos(halfYawRad);
-    const double sinHalfTilt = std::sin(halfTiltRad), cosHalfTilt = std::cos(halfTiltRad);
-    // The tilt axis is horizontal, perpendicular to the lean azimuth.
-    const double tiltAxisX = -std::sin(tiltAzimuthRad), tiltAxisY = std::cos(tiltAzimuthRad);
-    const double tiltQuaternion[4] = {tiltAxisX * sinHalfTilt, tiltAxisY * sinHalfTilt, 0.0, cosHalfTilt};   // (x, y, z, w)
-    const double yawQuaternion[4] = {0.0, 0.0, sinHalfYaw, cosHalfYaw};
-    // Hamilton product tiltQuaternion (x) yawQuaternion.
-    const std::array<double, 4> orientation{
-        tiltQuaternion[3] * yawQuaternion[0] + tiltQuaternion[0] * yawQuaternion[3] + tiltQuaternion[1] * yawQuaternion[2] - tiltQuaternion[2] * yawQuaternion[1],
-        tiltQuaternion[3] * yawQuaternion[1] - tiltQuaternion[0] * yawQuaternion[2] + tiltQuaternion[1] * yawQuaternion[3] + tiltQuaternion[2] * yawQuaternion[0],
-        tiltQuaternion[3] * yawQuaternion[2] + tiltQuaternion[0] * yawQuaternion[1] - tiltQuaternion[1] * yawQuaternion[0] + tiltQuaternion[2] * yawQuaternion[3],
-        tiltQuaternion[3] * yawQuaternion[3] - tiltQuaternion[0] * yawQuaternion[0] - tiltQuaternion[1] * yawQuaternion[1] - tiltQuaternion[2] * yawQuaternion[2]};
-    const std::array<double, 4> unit = util::normalized4(orientation);
-    return ChQuaterniond(unit[3], unit[0], unit[1], unit[2]);
-}
-
-double ChRockLayer::GetCenterRise(const ChRockInstance& rock, double bottomExtentM, double totalHeightM) {
-    // Bury at least kMinBuryM, and never past the equator.
-    const double burialDepthM = std::min(0.5 * totalHeightM, std::max(kMinBuryM, rock.buryFrac * totalHeightM));
+double ChRockLayer::GetCenterRise(const ChRockInstance& rock, double bottomExtentM, double totalHeightM) const {
+    // Bury at least min_bury, and never past the equator.
+    const double burialDepthM = std::min(0.5 * totalHeightM, std::max(m_model->params.min_bury, rock.buryFrac * totalHeightM));
     return bottomExtentM - burialDepthM;
 }
 
@@ -358,7 +310,7 @@ double ChRockLayer::GetHeight(double lonDeg, double latDeg, double sampleSpacing
                 dLon += 360.0;
             }
             const double dx = dLon * cosLat * mPerDeg, dy = (latDeg - rock.latDeg) * mPerDeg;
-            reliefM += Bedding(rock.radiusM).reliefMAtDistanceSquared(dx * dx + dy * dy) * fade;
+            reliefM += Bedding(m.params, rock.radiusM).reliefMAtDistanceSquared(dx * dx + dy * dy) * fade;
         });
     }
     return reliefM;
@@ -398,8 +350,8 @@ void addBeddingGridRows(const ChRockLayer::Model& m, const ChGeoGrid& grid, fiel
                     continue;
                 }
                 const ChRockInstance& rock = *instance;
-                const double reachM = kBeddingRadiusFrac * rock.radiusM;
-                const Bedding bed(rock.radiusM);
+                const double reachM = m.params.bed_radius * rock.radiusM;
+                const Bedding bed(m.params, rock.radiusM);
                 field::scatterFootprint(grid, rows, rock.lonDeg, rock.latDeg, reachM / mPerDeg,
                                         [&](int j) { return reachM / (mPerDeg * cosLat[j]); },
                                         [&](int j, int i0, int i1) {

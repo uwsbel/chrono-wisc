@@ -18,8 +18,7 @@
 #include <unordered_set>
 
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
-#include "chrono_planet/core/MathUtil.h"
-#include "chrono_planet/core/SphereMath.h"
+#include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/lod/QuadtreeTile.h"
 #include "chrono_planet/lod/SphericalCoordinates.h"
 
@@ -54,7 +53,7 @@ struct ChPlanetQuadtree::Impl {
         m_seen_version = m_surface->GetFilterChain()->GetChanges(0, ignored);
     }
 
-    void Step(const util::Vec3& camera);
+    void Step(const ChVector3d& camera);
     int Invalidate(const ChGeoRegion& region);
     void PollChanges();
 
@@ -67,20 +66,17 @@ struct ChPlanetQuadtree::Impl {
     int m_max_zoom = 17;              // tiles never split past this zoom
 
     LodParams Lod() const {
-        const double root_width = m_tile_size * util::kPi / 180.0 * m_radius;
+        const double root_width = m_tile_size * CH_PI / 180.0 * m_radius;
         return {m_split_tiles * root_width, kHorizonMarginM, m_radius, m_min_zoom, m_max_zoom};
     }
     std::uint64_t m_seen_version = 0;  // latest filter change already in the tiles
     long long m_rebuilt = 0;           // tiles rebuilt for changes
-    util::Vec3 m_camera;      // position at the last Update
+    ChVector3d m_camera;      // position at the last Update
     std::unordered_map<TileKey, std::unique_ptr<QuadtreeTile>> m_tiles;
     unsigned long long m_root_version = 0;  // bumped when a root tile is added or removed
 };
 
 namespace {
-util::Vec3 ToVec3(const ChVector3d& v) {
-    return {v.x(), v.y(), v.z()};
-}
 }  // namespace
 
 ChPlanetQuadtree::ChPlanetQuadtree(std::shared_ptr<const ChPlanetSurface> surface, int view_range_tiles) {
@@ -92,7 +88,7 @@ ChPlanetQuadtree::ChPlanetQuadtree(std::shared_ptr<const ChPlanetSurface> surfac
 ChPlanetQuadtree::~ChPlanetQuadtree() = default;
 
 void ChPlanetQuadtree::Update(const ChVector3d& camera) {
-    m_impl->Step(ToVec3(camera));
+    m_impl->Step(camera);
     m_impl->PollChanges();
 }
 
@@ -115,14 +111,14 @@ int ChPlanetQuadtree::Impl::Invalidate(const ChGeoRegion& region) {
     return rebuilt;
 }
 
-void ChPlanetQuadtree::Impl::Step(const util::Vec3& camera) {
+void ChPlanetQuadtree::Impl::Step(const ChVector3d& camera) {
     m_camera = camera;
 
-    const util::LonLat cam = util::lonLatOf(camera.x, camera.y, camera.z);
+    const util::LonLat cam = util::lonLatOf(camera.x(), camera.y(), camera.z());
     const auto [centreX, centreY] = Traits::computeTileIndices({cam.lon, cam.lat}, m_tile_size);
 
     // Widen the active ring with altitude.
-    const int extraTiles = static_cast<int>(std::ceil(Traits::elevationOf(camera.x, camera.y, camera.z, m_radius) / kAltitudePerExtraTileM));
+    const int extraTiles = static_cast<int>(std::ceil((camera.Length() - m_radius) / kAltitudePerExtraTileM));
     const int range = std::clamp(m_view_range + extraTiles, kMinRingTiles, kMaxRingTiles);
 
     const int nLon = Traits::tilesAroundEquator(m_tile_size), nLat = Traits::tilesPoleToPole(m_tile_size);
@@ -244,19 +240,17 @@ unsigned long long ChPlanetQuadtree::GetMeshSetVersion() const {
 }
 
 ChVector3d ChPlanetQuadtree::GetCameraPosition() const {
-    const util::Vec3& c = m_impl->m_camera;
-    return ChVector3d(c.x, c.y, c.z);
+    return m_impl->m_camera;
 }
 
 ChVector2d ChPlanetQuadtree::GetCameraLonLat() const {
-    const util::Vec3& c = m_impl->m_camera;
-    const util::LonLat ll = util::lonLatOf(c.x, c.y, c.z);
+    const ChVector3d& c = m_impl->m_camera;
+    const util::LonLat ll = util::lonLatOf(c.x(), c.y(), c.z());
     return ChVector2d(ll.lon, ll.lat);
 }
 
 double ChPlanetQuadtree::GetCameraElevation() const {
-    const util::Vec3& c = m_impl->m_camera;
-    return Traits::elevationOf(c.x, c.y, c.z, m_impl->m_radius);
+    return m_impl->m_camera.Length() - m_impl->m_radius;
 }
 
 }  // namespace planet
