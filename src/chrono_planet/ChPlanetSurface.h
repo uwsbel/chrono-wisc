@@ -148,29 +148,31 @@ class CH_PLANET_API ChPlanetSurface {
 
     /// Height at a point for the given zoom, with relief filtered to `spacing_deg`
     /// (zero or negative: the mesh spacing at that zoom).
-    double GetElevationAtZoom(double lon_deg, double lat_deg, int zoom, double spacing_deg = 0) const;
+    double GetElevation(double lon_deg, double lat_deg, double spacing_deg) const;
+    /// Height at a point as a mesh at the given zoom carries it: GetElevation at that zoom's vertex spacing.
+    double GetElevationAtZoom(double lon_deg, double lat_deg, int zoom) const { return GetElevation(lon_deg, lat_deg, GetSampleSpacingAtZoom(zoom)); }
 
     /// Heights over a grid for the given zoom, relief filtered to grid.spacing. The grid may
     /// cross the dateline.
-    void GetElevationGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const;
+    void GetElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
 
     /// Grid evaluation in two stages, split at the first dynamic filter of the (flattened) chain, see
     /// ChSurfaceFilter::IsDynamic. The static stage runs the sampler, the fallback and every filter before
     /// it; the dynamic stage runs the rest. Running both equals GetElevationGrid exactly, so a consumer can
     /// cache the static stage and redo only the dynamic one when a dynamic filter changes.
-    void GetStaticElevationGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const;
+    void GetStaticElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
     void ApplyDynamicFilters(const ChGeoGrid& grid, std::vector<double>& heights) const;
 
     /// True if the filter chain holds a dynamic filter.
     bool HasDynamicFilters() const { return m_filters->IsDynamic(); }
 
     /// The sampler's height alone at a point and zoom, or nullopt where it has none.
-    std::optional<double> GetDataElevation(double lon_deg, double lat_deg, int zoom) const;
+    std::optional<double> GetDataElevation(double lon_deg, double lat_deg, double spacing_deg = 0) const;
 
   private:
-    double Fallback(double lon_deg, double lat_deg, int zoom) const;
+    double Fallback(double lon_deg, double lat_deg, double spacing_deg) const;
     // Sample the data and fill missing heights from the fallback, before any filters.
-    void SampleElevationGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& heights) const;
+    void SampleElevationGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
     // The flattened chain, split at its first dynamic filter.
     void SplitFilters(std::vector<const ChSurfaceFilter*>& statics, std::vector<const ChSurfaceFilter*>& dynamics) const;
     // Apply filters to a grid, per sample if the grid crosses the dateline.

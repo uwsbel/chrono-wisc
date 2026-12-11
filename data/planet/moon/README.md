@@ -6,13 +6,13 @@ selected by name from the preset's catalog (the `ChMoon::DEM_...` constants), in
 Altimeter (LOLA) products (NASA, public domain), as float32 heights in meters
 above the 1737.4 km reference sphere, with nodata -32768.
 
-| Name | File | Resolution | Zooms | Shipped |
+| Name | File | Resolution | Role | Shipped |
 |---|---|---|---|---|
-| `global_low_res` | `ldem_4_global.tif` | 4 px/deg (~7.6 km), global | 0-2 | yes |
-| `apollo17_landing_site` | `ldem_1024_apollo_region.tif` | 1024 px/deg (~30 m), Apollo 17 region, equirectangular | 5-30 | yes |
-| `global` | `ldem_64_fixed.tif` | 64 px/deg (~474 m), global | 0-4 | no (480 MB): `make_ldem64.py` |
-| `apollo17_sldem2015` | `sldem2015_apollo17.tif` | 512 px/deg (~59 m), 10 x 10 deg around the Apollo 17 site | 5-7 | no (105 MB) |
-| `apollo17_nac_dtm` | `NAC_DTM_APOLLO17.TIF` | 5 m/px, Taurus-Littrow (19.39-21.30 N, 29.91-31.66 E), equirectangular | 8-30 | no (463 MB) |
+| `global_low_res` | `ldem_4_global.tif` | 4 px/deg (~7.6 km), global | base | yes |
+| `apollo17_landing_site` | `ldem_1024_apollo_region.tif` | 1024 px/deg (~30 m), Apollo 17 region, equirectangular | overlay | yes |
+| `global` | `ldem_64_fixed.tif` | 64 px/deg (~474 m), global | base | no (480 MB): `make_ldem64.py` |
+| `apollo17_sldem2015` | `sldem2015_apollo17.tif` | 512 px/deg (~59 m), 10 x 10 deg around the Apollo 17 site | overlay | no (105 MB) |
+| `apollo17_nac_dtm` | `NAC_DTM_APOLLO17.TIF` | 5 m/px, Taurus-Littrow (19.39-21.30 N, 29.91-31.66 E), equirectangular | overlay | no (463 MB) |
 
 `ldem_4_global.tif` is `ldem_64_fixed.tif` averaged over 16 x 16 pixel blocks,
 with its geotransform origin moved to the center of the first block so each

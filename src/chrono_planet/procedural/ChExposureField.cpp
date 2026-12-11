@@ -66,7 +66,7 @@ double ChExposureField::Node(int a, int b) const {
 }
 
 double ChExposureField::At(double lon_deg, double lat_deg, double r) const {
-    const auto here = m_data->GetHeight(lon_deg, lat_deg, m_params.zoom);
+    const auto here = m_data->GetHeight(lon_deg, lat_deg, m_params.data_spacing / m_m_per_deg);
     if (!here) {
         return 0.0;
     }
@@ -77,7 +77,7 @@ double ChExposureField::At(double lon_deg, double lat_deg, double r) const {
     const double north[8] = {0, kDiagonal, 1, kDiagonal, 0, -kDiagonal, -1, -kDiagonal};
     double h[8], mean = 0.0;
     for (int k = 0; k < 8; ++k) {
-        const auto there = m_data->GetHeight(lon_deg + east[k] * dLon, lat_deg + north[k] * dLat, m_params.zoom);
+        const auto there = m_data->GetHeight(lon_deg + east[k] * dLon, lat_deg + north[k] * dLat, m_params.data_spacing / m_m_per_deg);
         h[k] = there ? *there : *here;
         mean += h[k] / 8.0;
     }

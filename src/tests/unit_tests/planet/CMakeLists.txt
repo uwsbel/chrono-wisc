@@ -9,3 +9,9 @@ list(APPEND LIBS Chrono_planet)
 
 message(STATUS "Add unit test programs for PLANET module")
 build_utests(YES "${TESTS}" "planet" "${LIBS}")
+
+# The TerrainGen adapters, where they were built
+if(TARGET Chrono_planet_terraingen)
+    list(APPEND LIBS Chrono_planet_terraingen)
+    build_utests(YES "utest_PLANET_terraingen" "planet" "${LIBS}")
+endif()

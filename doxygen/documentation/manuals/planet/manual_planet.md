@@ -21,8 +21,8 @@ ready-made example of doing exactly that.
 | `ChPlanetBody` | Name, reference radius, surface gravity and geographic coordinate system of a body. |
 | `ChPlanetPreset` | A ready-made planet: body, fallback, relief and a catalog of elevation models. `ChMoon` is one. |
 | `ChPlanetSurface` | The terrain: a sampler, a fallback where it has no data, and a filter chain. |
-| `ChElevationSampler` | A sampler: anything that answers height at a longitude, latitude and zoom. |
-| `ChGeoTiffStack` | The usual sampler: GDAL rasters, each serving a range of zooms. |
+| `ChElevationSampler` | A sampler: anything that answers height at a longitude and latitude, as sampled at a spacing. |
+| `ChGeoTiffStack` | The usual sampler: GDAL rasters, base rasters with overlays laid over them. |
 | `ChSamplerChain` | Several samplers in order; the first with data answers. |
 | `ChSurfaceFilter` | A filter: maps the height so far at a point to a new height. |
 | `ChFilterChain` | Filters applied in order; itself a filter, so chains nest. |
@@ -81,20 +81,21 @@ or an authority code such as `IAU_2015:30100` when your PROJ database has it.
 
 ~~~{.cpp}
 auto rasters = chrono_types::make_shared<ChGeoTiffStack>(body);
-rasters->AddSource({"europa_global.tif", 0, 4});   // base: a whole-body DEM (min_zoom 0)
-rasters->AddSource({"europa_site.tif", 5, 30});    // overlay: a regional DEM (min_zoom over 0)
+rasters->AddSource({"europa_global.tif"});        // base: the ground itself, here a whole-body DEM
+rasters->AddSource({"europa_site.tif", true});    // overlay: a regional DEM laid over the base
 auto surface = chrono_types::make_shared<ChPlanetSurface>(body);
 surface->SetSampler(rasters);
 ~~~
 
-A raster with `min_zoom` 0 is a *base*: it covers the whole body. With several
-bases, a query's zoom picks one, the one whose zoom range holds it, so a coarse
-global model can serve distant tiles and a finer one the nearer. Every other
-raster is an *overlay*: wherever a query meets it, it is laid over the base, in
+A raster is a *base* unless it says otherwise: the ground itself. With several
+bases, the spacing a query samples at picks one: the coarsest whose pixels are
+no larger than that spacing, or the finest if none is that fine, so a coarse
+global model serves distant tiles and a finer one the nearer. A raster with
+`overlay` set is an *overlay*: wherever a query meets it, it is laid over the base, in
 the order the overlays were added (add the coarser first), and it fades into
 what is under it over `ChGeoTiffSource::feather_m` of ground (500 m by
 default) at its edges and holes. Which overlays a point gets depends on where it
-is and not on the zoom asked, so tiles of different zooms meet on one ground.
+is and not on the spacing asked, so coarse and fine tiles meet on one ground.
 `AddSource` throws `std::runtime_error` with the reason if a file cannot be
 used. A height map held in memory (`ChRasterData`: a grid of values and where
 its pixels are) is added the same way and blends like a file.
@@ -105,8 +106,7 @@ formats all work. `ChGeoTiffSource` describes how to read the values:
 | Field | Default | Use |
 |---|---|---|
 | `path` | | File, absolute or relative to the working directory. |
-| `min_zoom` | 0 | 0 for a base raster, above 0 for an overlay. |
-| `max_zoom` | 30 | Finest zoom a base raster serves; not used for an overlay. |
+| `overlay` | false | A base raster, or an overlay laid over the base. |
 | `feather_m` | 500 | Ground distance over which an overlay fades at its edges and holes. |
 | `band` | 1 | Band holding the elevations. |
 | `scale`, `offset` | 1, 0 | Convert stored values to meters, for example `scale = 1000` for kilometers. |
@@ -152,7 +152,7 @@ surface->AddFilter(chrono_types::make_shared<ChRockLayer>(body, rocks));
 | Layer | What it adds | Key parameters |
 |---|---|---|
 | `ChBaseReliefLayer` | Broad swell over the whole body | `frequency`, `amplitude` |
-| `ChCraterLayer` | Impact craters with rims, ejecta and central peaks | size classes and densities, depth and rim laws, simple-to-complex transition, central peak ratios |
+| `ChCraterLayer` | Impact craters with rims, ejecta and central peaks | size classes with densities or a size-frequency distribution, depth and rim laws, simple-to-complex transition, central peak ratios |
 | `ChRockLayer` | The regolith beds boulders sit in; `Query` returns the boulders | `coverage` (k), Golombek-Rapp `qa`, `qb`, size bins, bed size, `min_bury`, `max_tilt` |
 | `ChRoughnessLayer` | Multi-octave micro-roughness, clods and pits | `slope_rms`, `fine_boost`, wavelengths |
 
@@ -361,7 +361,7 @@ from, as `CRMTerrain` does for Chrono::FSI. The VSG plugins live here, in
 
 For developers changing this repository, start in `ChPlanetSurface.cpp`:
 
-1. `GetElevationAtZoom` reads the sampler, uses the fallback if data is
+1. `GetElevation` reads the sampler at the spacing asked, uses the fallback if data is
    missing, then applies the filter chain.
 2. `GetElevationGrid` follows the same sequence. `SampleElevationGrid` fills
    the grid from the sampler and fills its holes from the fallback;
@@ -403,7 +403,9 @@ previously unseen nodes on demand and retains its height cache.
 # Extending the module {#planet_extending}
 
 **Your own sampler.** Derive from `ChElevationSampler` and implement
-`GetHeight(lon, lat, zoom)`, returning `std::nullopt` where you have no data.
+`GetHeight(lon, lat, spacing)`, returning `std::nullopt` where you have no data.
+The spacing is the angle on the body, in degrees, the query samples at: use it to pick among resolutions if you
+hold several, and ignore it otherwise. A sampler never sees a quadtree zoom.
 Override `GetHeightGrid` if you can evaluate a whole grid faster than point by
 point; it marks samples with no data as NaN. Install it with `ChPlanetSurface::SetSampler`, add it to a
 `ChSamplerChain`, or use it as the fallback.
@@ -446,21 +448,44 @@ laws, a 2% boulder cover, regolith roughness, and meter-scale fallback noise.
 Its catalog holds LOLA elevation models, looked up in `data/planet/moon` (see
 the README there):
 
-| Name | Model | Zooms | Shipped |
+| Name | Model | Role | Shipped |
 |---|---|---|---|
-| `ChMoon::DEM_GLOBAL_LOW_RES` | global, 4 px/deg (~7.6 km) | 0-2 | yes |
-| `ChMoon::DEM_GLOBAL` | global, 64 px/deg (~474 m) | 0-4 | no, 480 MB |
-| `ChMoon::DEM_APOLLO17_LANDING_SITE` | Apollo 17 region, 1024 px/deg (~30 m) | 5-30 | yes |
-| `ChMoon::DEM_APOLLO17_SLDEM2015` | SLDEM2015 around Apollo 17, 512 px/deg (~59 m) | 5-7 | no, 100 MB |
-| `ChMoon::DEM_APOLLO17_NAC_DTM` | LROC NAC DTM of Taurus-Littrow, 5 m/px | 8-30 | no, 463 MB |
+| `ChMoon::DEM_GLOBAL_LOW_RES` | global, 4 px/deg (~7.6 km) | base | yes |
+| `ChMoon::DEM_GLOBAL` | global, 64 px/deg (~474 m) | base | no, 480 MB |
+| `ChMoon::DEM_APOLLO17_LANDING_SITE` | Apollo 17 region, 1024 px/deg (~30 m) | overlay | yes |
+| `ChMoon::DEM_APOLLO17_SLDEM2015` | SLDEM2015 around Apollo 17, 512 px/deg (~59 m) | overlay | no, 100 MB |
+| `ChMoon::DEM_APOLLO17_NAC_DTM` | LROC NAC DTM of Taurus-Littrow, 5 m/px | overlay | no, 463 MB |
 
 ~~~{.cpp}
 ChMoon moon;
 auto surface = moon.CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE});
 auto no_data = moon.CreateSurface();                                    // fallback and relief only
-auto my_data = moon.CreateSurface({ChGeoTiffSource{"my_site.tif", 0, 30}});  // rasters of your own
-moon.AddDem({"my_site", "my_site.tif", 5, 30, "a site of mine"});       // or add them to the catalog
+auto my_data = moon.CreateSurface({ChGeoTiffSource{"my_site.tif"}});         // rasters of your own
+moon.AddDem({"my_site", "my_site.tif", true, "a site of mine"});        // or add them to the catalog, here as an overlay
 ~~~
+
+**Crater counts from the literature.** A crater layer takes either a density
+per size class or a `ChSizeFrequency`: the number of craters at least a given
+diameter across on a square meter of ground, the form crater counts are
+published in. The module has a power law (`ChPowerLawSizeFrequency`; the lunar
+equilibrium of Trask is coefficient 10^-1.1 and slope 2), the lunar production
+function and chronology of Neukum, Ivanov and Hartmann (2001) for a surface of
+a given age (`ChNeukumSizeFrequency`), and the lesser of two
+(`ChMinimumSizeFrequency`), which with those two is a surface as it is found.
+Derive from `ChSizeFrequency` for another.
+
+~~~{.cpp}
+ChCraterLayer::Params craters = ChMoon::CraterParams();
+craters.densities.clear();
+craters.distribution = chrono_types::make_shared<ChMinimumSizeFrequency>(
+    chrono_types::make_shared<ChNeukumSizeFrequency>(3.5),                         // a mare 3.5 Gyr old
+    chrono_types::make_shared<ChPowerLawSizeFrequency>(std::pow(10.0, -1.1), 2.0));  // held to equilibrium
+~~~
+
+In a terrain file the same is `"Distribution": {"Type": "Minimum",
+"Distributions": [{"Type": "Neukum", "Age": 3.5}, {"Type": "Power Law",
+"Coefficient": 0.0794, "Slope": 2}]}` in a `Craters` entry. The Moon preset
+keeps its own densities.
 
 `ChMars` and `ChEarth` are presets too, with procedural ground. Mars ships no
 elevation model. Earth ships one site: `ChEarth::DEM_MDRS`, USGS 3DEP at about
@@ -490,7 +515,7 @@ surface from a JSON file, so a terrain can be changed without recompiling:
 {
     "Preset": "Moon",
     "Zoom": 15,
-    "Sampler": {"Type": "Rasters", "Sources": [{"Dem": "global_low_res"}, {"File": "my_site.tif", "Min Zoom": 5}]},
+    "Sampler": {"Type": "Rasters", "Sources": [{"Dem": "global_low_res"}, {"File": "my_site.tif", "Overlay": true}]},
     "Filters": [{"Type": "Preset"}, {"Type": "Roughness", "Slope RMS": 0.03}]
 }
 ~~~
@@ -530,15 +555,55 @@ ChPlanetTerrainFactory::RegisterFilter("Dunes", [](const rapidjson::Value& entry
 ~~~
 
 
+# TerrainGen terrains {#planet_terraingen}
+
+[TerrainGen](https://github.com/alexmaietta/terraingen) is a separate terrain
+generation library (craters with ages and degradation, boulders, dunes, strata,
+upscaling of elevation models). Configured with `CH_PLANET_ENABLE_TERRAINGEN`,
+the module builds a small library, `Chrono_planet_terraingen`, that puts a
+TerrainGen terrain under a planet surface:
+
+| Class | What it is |
+|---|---|
+| `ChTerrainGenSampler` | A TerrainGen terrain as a `ChElevationSampler`: its source and all its layers are the ground. |
+| `ChTerrainGenRocks` | Its boulders as a `ChRockField`, for code that makes bodies of rocks. |
+| `RegisterTerrainGenTypes()` | Makes `"Sampler": {"Type": "TerrainGen", "Config": "file.json"}` usable in terrain files. |
+
+~~~{.cpp}
+ChMoon moon;
+auto surface = chrono_types::make_shared<ChPlanetSurface>(moon.GetBody());
+surface->SetSampler(chrono_types::make_shared<ChTerrainGenSampler>(moon.GetBody(), "site_terraingen.json"));
+~~~
+
+The TerrainGen configuration must put its terrain on a sphere of the body's
+radius (`"body": {"type": "sphere", "radius_m": 1737400}`). Chrono's filters
+still apply after it, so a `ChDeformationFilter` gives ruts as on any surface;
+leave out relief layers that would double what the terrain already has.
+`data/planet/moon/terraingen.json` is a terrain file that does this, and the
+planet demos take it as their argument.
+
+Two things differ from the module's own layers. Heights come back in single
+precision. And with TerrainGen 0.3.0 a grid of a terrain with craters and the
+points of that grid differ, by up to 9 mm on small grids and 3 cm on a
+quadtree's tiles, so what is drawn and what a wheel stands on agree to that and
+not to the bit. TerrainGen's API is not yet stable; the adapters are written
+against 0.3.0.
+
+
 # Known limitations {#planet_limitations}
 
 - Bodies are spheres; there is no ellipsoid.
-- Tiles and the lattices craters and rocks are scattered on are laid out in
-  longitude and latitude. Tiles narrow toward the poles (they are split north
-  and south only where that keeps them near square, and not at all within 0.1
-  degree of a pole), and the crater lattice's cells narrow with them, so
-  craters crowd as 1 / cos(latitude): about 6 times as many per square
-  kilometer at 80 degrees as at the equator.
+- Tiles are laid out in longitude and latitude, and narrow toward the poles
+  (they are split north and south only where that keeps them near square, and
+  not at all within 0.1 degree of a pole). Craters and rocks are not: they are
+  scattered in the cells of a cube around the body, and are as many to the
+  square kilometer at every latitude. Their shapes are still measured east and
+  north on a flat patch about each sample, so within a few of a crater's
+  diameters of a pole they are distorted. The roughness layer's noise is laid
+  out in longitude and latitude and is finer east to west toward the poles.
+- The swell (`ChBaseReliefLayer`) is single-precision noise: good to some
+  0.02 mm in 700 m, and too coarse for wavelengths under a few kilometers on a
+  body the size of Earth.
 - A raster is read whole into memory, as 8 bytes a pixel: a 64 px/deg global
   model takes about 2 GB.
 - Each raster pixel's value is placed at the pixel's geotransform corner,

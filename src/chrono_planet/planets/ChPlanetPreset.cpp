@@ -79,8 +79,7 @@ ChGeoTiffSource ChPlanetPreset::GetDemSource(const std::string& name) const {
     const ChDemEntry& dem = GetDem(name);
     ChGeoTiffSource source;
     source.path = m_data_dir.empty() || m_data_dir.back() == '/' ? m_data_dir + dem.file : m_data_dir + "/" + dem.file;
-    source.min_zoom = dem.min_zoom;
-    source.max_zoom = dem.max_zoom;
+    source.overlay = dem.overlay;
     return source;
 }
 

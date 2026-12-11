@@ -251,7 +251,7 @@ int main(int argc, char* argv[]) {
         else if (!std::strcmp(argv[i], "--sunset"))
             sunset = lights = true;
         else
-            dems.push_back({argv[i], 0, 30});
+            dems.push_back({argv[i]});
     }
     const ChVector2d goal(goal_distance, 0.0);
     std::cout << "Material: " << (hapke ? "Hapke" : "Lambertian") << ", " << end_time << " s, goal " << goal_distance

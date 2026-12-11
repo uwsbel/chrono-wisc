@@ -36,24 +36,24 @@ void ChPlanetSurface::SetFilterChain(std::shared_ptr<ChFilterChain> chain) {
     m_filters = chain ? std::move(chain) : chrono_types::make_shared<ChFilterChain>();
 }
 
-double ChPlanetSurface::Fallback(double lon_deg, double lat_deg, int zoom) const {
+double ChPlanetSurface::Fallback(double lon_deg, double lat_deg, double spacing_deg) const {
     if (!m_fallback)
         return 0.0;
-    return m_fallback->GetHeight(lon_deg, lat_deg, zoom).value_or(0.0);
+    return m_fallback->GetHeight(lon_deg, lat_deg, spacing_deg).value_or(0.0);
 }
 
-std::optional<double> ChPlanetSurface::GetDataElevation(double lon_deg, double lat_deg, int zoom) const {
+std::optional<double> ChPlanetSurface::GetDataElevation(double lon_deg, double lat_deg, double spacing_deg) const {
     if (!m_sampler)
         return std::nullopt;
-    return m_sampler->GetHeight(util::wrapLongitude(lon_deg), lat_deg, zoom);
+    return m_sampler->GetHeight(util::wrapLongitude(lon_deg), lat_deg, spacing_deg);
 }
 
-double ChPlanetSurface::GetElevationAtZoom(double lon_deg, double lat_deg, int zoom, double spacing_deg) const {
+double ChPlanetSurface::GetElevation(double lon_deg, double lat_deg, double spacing_deg) const {
     lon_deg = util::wrapLongitude(lon_deg);
     if (!(spacing_deg > 0))
-        spacing_deg = GetSampleSpacingAtZoom(zoom);
-    const auto data = GetDataElevation(lon_deg, lat_deg, zoom);
-    const double h = data && !std::isnan(*data) ? *data : Fallback(lon_deg, lat_deg, zoom);
+        spacing_deg = GetSampleSpacing();
+    const auto data = GetDataElevation(lon_deg, lat_deg, spacing_deg);
+    const double h = data && !std::isnan(*data) ? *data : Fallback(lon_deg, lat_deg, spacing_deg);
     return m_filters->Apply(lon_deg, lat_deg, spacing_deg, h);
 }
 
@@ -94,14 +94,14 @@ void ChPlanetSurface::ApplyFilters(const std::vector<const ChSurfaceFilter*>& fi
     }
 }
 
-void ChPlanetSurface::SampleElevationGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const {
+void ChPlanetSurface::SampleElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
     const int n = grid.n;
     if (n <= 0)
         throw std::invalid_argument("ChPlanetSurface::GetElevationGrid: n must be positive");
 
     // Elevation data on the grid as given, the fallback where it has none.
     if (m_sampler)
-        m_sampler->GetHeightGrid(grid, zoom, out);
+        m_sampler->GetHeightGrid(grid, out);
     else
         out.assign(static_cast<size_t>(n) * n, std::numeric_limits<double>::quiet_NaN());
     const double startLon = util::wrapLongitude(grid.lon0);
@@ -109,17 +109,17 @@ void ChPlanetSurface::SampleElevationGrid(const ChGeoGrid& grid, int zoom, std::
         for (int i = 0; i < n; ++i) {
             double& h = out[static_cast<size_t>(j) * n + i];
             if (std::isnan(h))
-                h = Fallback(util::wrapLongitude(startLon + i * grid.step_lon), grid.lat0 + j * grid.step_lat, zoom);
+                h = Fallback(util::wrapLongitude(startLon + i * grid.step_lon), grid.lat0 + j * grid.step_lat, grid.spacing);
         }
 }
 
-void ChPlanetSurface::GetElevationGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const {
-    SampleElevationGrid(grid, zoom, out);
+void ChPlanetSurface::GetElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
+    SampleElevationGrid(grid, out);
     ApplyFilters({m_filters.get()}, grid, out);
 }
 
-void ChPlanetSurface::GetStaticElevationGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const {
-    SampleElevationGrid(grid, zoom, out);
+void ChPlanetSurface::GetStaticElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
+    SampleElevationGrid(grid, out);
     std::vector<const ChSurfaceFilter*> statics, dynamics;
     SplitFilters(statics, dynamics);
     ApplyFilters(statics, grid, out);
@@ -132,7 +132,7 @@ void ChPlanetSurface::ApplyDynamicFilters(const ChGeoGrid& grid, std::vector<dou
 }
 
 double ChPlanetSurface::GetElevation(double lon_deg, double lat_deg) const {
-    return GetElevationAtZoom(lon_deg, lat_deg, m_zoom, GetSampleSpacing());
+    return GetElevation(lon_deg, lat_deg, GetSampleSpacing());
 }
 
 void ChPlanetSurface::GetElevationGrid(double lon0,
@@ -141,7 +141,7 @@ void ChPlanetSurface::GetElevationGrid(double lon0,
                                        double step_lat,
                                        int n,
                                        std::vector<double>& out) const {
-    GetElevationGrid(ChGeoGrid{lon0, lat0, step_lon, step_lat, n, GetSampleSpacing()}, m_zoom, out);
+    GetElevationGrid(ChGeoGrid{lon0, lat0, step_lon, step_lat, n, GetSampleSpacing()}, out);
 }
 
 std::shared_ptr<ChPlanetSurface> ChPlanetSurface::CreateView(std::shared_ptr<ChSurfaceFilter> extra) const {

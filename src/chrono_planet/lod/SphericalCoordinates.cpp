@@ -63,13 +63,13 @@ std::vector<double> SphericalTraits::elevationGrid(const Boundary& b, int divisi
     const ChGeoGrid grid{b.centerLonDeg - b.halfWidthDeg, startLat, stepLon, stepLat, n, spacingDeg};
     std::vector<double> heights;
     if (!staticHeights) {
-        surface.GetElevationGrid(grid, zoomLevel, heights);
+        surface.GetElevationGrid(grid, heights);
         return heights;
     }
     if (staticHeights->size() == count) {
         heights = *staticHeights;
     } else {
-        surface.GetStaticElevationGrid(grid, zoomLevel, heights);
+        surface.GetStaticElevationGrid(grid, heights);
         *staticHeights = heights;
     }
     surface.ApplyDynamicFilters(grid, heights);

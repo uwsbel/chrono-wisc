@@ -309,6 +309,7 @@ void ChPlanetVisualMesh::AppendTile(const ChTileMesh& tile, const ChSiteFrame& s
     normals.reserve(normals.size() + n);
     uvs.reserve(uvs.size() + n);
 
+    double west = 1e30, east = -1e30;  // the tile's extent east of the site, in meters
     for (size_t i = 0; i < n; ++i) {
         const float* data = &tile.vertexData[i * ChTileMesh::kFloatsPerVertex];
         const MorphedVertex v(data, morph);
@@ -318,9 +319,22 @@ void ChPlanetVisualMesh::AppendTile(const ChTileMesh& tile, const ChSiteFrame& s
         const double pz = tile.centerZ + v.z;
         const util::LonLat ll = util::lonLatOf(px, py, pz);
         vertices.push_back(site.ToLocal(ll.lon, ll.lat, std::sqrt(px * px + py * py + pz * pz) - site.GetRadius()));
+        west = std::min(west, vertices.back().x());
+        east = std::max(east, vertices.back().x());
         // Slopes are the normal's east and north components over its up component.
         normals.push_back(ChVector3d(v.slope_east, v.slope_north, 1.0).GetNormalized());
         uvs.push_back(ChVector2d(data[5], data[6]));
+    }
+
+    // A tile on the far side of the body from the site, across the meridian opposite it, has vertices at both ends of
+    // the site's flat map: its triangles would span the whole map, through the site and at the far ground's height.
+    // It cannot be drawn in this frame, and is left out.
+    const double across = CH_PI * site.GetRadius() * std::cos(std::min(std::abs(tile.uvMin[1] * 180.0 - 90.0), std::abs((tile.uvMin[1] + tile.uvSize[1]) * 180.0 - 90.0)) * CH_DEG_TO_RAD);
+    if (east - west > 0.5 * across && tile.uvSize[0] < 0.5) {
+        vertices.resize(base);
+        normals.resize(base);
+        uvs.resize(base);
+        return;
     }
 
     const auto& idx = ChTileMesh::GetIndices(tile.level);

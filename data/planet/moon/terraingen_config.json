@@ -1,0 +1,5 @@
+{
+    "schema_version": 1,
+    "body": {"type": "sphere", "radius_m": 1737400},
+    "layers": [{"type": "craters"}, {"type": "boulders"}]
+}

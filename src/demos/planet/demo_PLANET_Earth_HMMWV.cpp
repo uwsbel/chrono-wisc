@@ -100,7 +100,7 @@ int main(int argc, char* argv[]) {
         else if (!std::strcmp(argv[i], "--procedural"))
             procedural = true;
         else {
-            dems.push_back({argv[i], 0, 30});
+            dems.push_back({argv[i]});
         }
     }
 
@@ -110,7 +110,7 @@ int main(int argc, char* argv[]) {
     const ChEarth earth;
     if (dems.empty() && !procedural) {
         if (earth.IsDemAvailable(ChEarth::DEM_MDRS))
-            dems.push_back({earth.GetDataDir() + "mdrs.json", 0, 30});
+            dems.push_back({earth.GetDataDir() + "mdrs.json"});
         else
             std::cout << "Not installed (see data/planet/earth/README.md): " << earth.GetDem(ChEarth::DEM_MDRS).description << "; using the preset's procedural ground" << std::endl;
     }

@@ -41,8 +41,7 @@ namespace planet {
 struct CH_PLANET_API ChDemEntry {
     std::string name;         ///< what the model is asked for by
     std::string file;         ///< file name, in the preset's data directory
-    int min_zoom = 0;         ///< as ChGeoTiffSource: 0 for a base raster, above 0 for an overlay
-    int max_zoom = 30;        ///< as ChGeoTiffSource
+    bool overlay = false;     ///< as ChGeoTiffSource: a base raster, or an overlay laid over the base
     std::string description;  ///< one line, for messages
 };
 

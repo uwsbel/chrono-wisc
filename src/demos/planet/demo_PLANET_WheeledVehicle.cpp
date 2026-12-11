@@ -91,7 +91,7 @@ int main(int argc, char* argv[]) {
         else if (!std::strcmp(argv[i], "--earth"))
             gravity = 9.81;
         else {
-            dems.push_back({argv[i], 0, 30});
+            dems.push_back({argv[i]});
         }
     }
 

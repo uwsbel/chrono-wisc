@@ -23,6 +23,9 @@
 #include "gtest/gtest.h"
 
 #include "chrono_planet/ChPlanetSurface.h"
+#include "chrono_planet/samplers/ChElevationFunction.h"
+#include "chrono_planet/ChSiteFrame.h"
+#include "chrono_planet/ChPlanetVisualMesh.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
 #include "chrono_planet/lod/ChDistanceLod.h"
@@ -276,4 +279,30 @@ TEST(PlanetQuadtree, ViewportDrivesTheDefaultRule) {
     EXPECT_FALSE(quadtree.HasDefaultLodCriterion());
     EXPECT_EQ(quadtree.GetLodCriterion(), mine);  // left alone
     EXPECT_THROW(ChPlanetQuadtree(surface, 2).SetViewport(0.0, 1080), std::invalid_argument);
+}
+
+// A tile on the far side of the body, across the meridian opposite a site, cannot be drawn in the site's flat frame:
+// its triangles would run from one end of the map to the other, over the site. It is left out, and every triangle
+// that is drawn stays on one side.
+TEST(PlanetQuadtree, FarSideTilesStayOutOfTheSiteFrame) {
+    const auto surface = chrono_types::make_shared<ChPlanetSurface>(ChPlanetBody("Ball", 1737400.0));
+    surface->SetFallback(chrono_types::make_shared<ChElevationFunction>([](double, double) { return 250.0; }));
+    const double lon = 30.75, lat = 20.19;
+    const ChSiteFrame site(surface->GetBody(), lon, lat, 0.0);  // the ground everywhere is 250 m above the site's origin
+    ChPlanetQuadtree quadtree(surface, 12);                     // a ring of root tiles right round the body
+    quadtree.Update(surface->GetBody().ToCartesian(lon, lat, 252.0));
+    int dropped = 0, drawn = 0;
+    for (const ChTileMesh* tile : quadtree.GetMeshes()) {
+        ChTriangleMeshConnected mesh;
+        ChPlanetVisualMesh::AppendTile(*tile, site, mesh);
+        dropped += mesh.GetIndicesVertices().empty() ? 1 : 0;
+        drawn += mesh.GetIndicesVertices().empty() ? 0 : 1;
+        for (const ChVector3i& face : mesh.GetIndicesVertices()) {
+            const auto& v = mesh.GetCoordsVertices();
+            const double span = std::max({v[face.x()].x(), v[face.y()].x(), v[face.z()].x()}) - std::min({v[face.x()].x(), v[face.y()].x(), v[face.z()].x()});
+            ASSERT_LT(span, 0.5 * CH_PI * 1737400.0) << "a triangle runs across the site's map";
+        }
+    }
+    EXPECT_GT(dropped, 0);
+    EXPECT_GT(drawn, 10 * dropped);
 }

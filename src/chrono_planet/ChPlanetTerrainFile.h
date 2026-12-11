@@ -44,7 +44,7 @@ namespace planet {
 ///   "Preset": "Moon",                          // or "Body": {"Name": "Vesta", "Radius": 262700, "Gravity": 0.25}
 ///   "Zoom": 15,                                // level of detail of physics queries
 ///   "Root Tile Size": 15,                      // degrees
-///   "Sampler": {"Type": "Rasters", "Sources": [{"Dem": "global_low_res"}, {"File": "site.tif", "Min Zoom": 5}]},
+///   "Sampler": {"Type": "Rasters", "Sources": [{"Dem": "global_low_res"}, {"File": "site.tif", "Overlay": true}]},
 ///   "Fallback": {"Type": "Noise", "Amplitude": 1, "Frequency": 0.1},
 ///   "Filters": [{"Type": "Preset"}, {"Type": "Scale", "Scale": 2}]
 /// }
@@ -55,6 +55,9 @@ namespace planet {
 /// The types a file can name are those registered with ChPlanetTerrainFactory. The module registers:
 /// - samplers: "Rasters" (a ChGeoTiffStack), "Noise", "Constant", "Chain";
 /// - filters: "Preset", "Chain", "Base Relief", "Craters", "Rocks", "Roughness", "Scale", "Clamp", "Region".
+/// A source of "Rasters" is a base raster unless it has "Overlay": true. "Craters" takes "Densities" or a
+/// "Distribution": {"Type": "Power Law", "Coefficient", "Slope"}, {"Type": "Neukum", "Age"} (Gyr) or
+/// {"Type": "Minimum", "Distributions": [two of them]}.
 /// Each reads the parameters of its class under the same names, capitalized and spaced ("slope_rms" is
 /// "Slope RMS"; see the source for each list). An entry or a type that is not known is an error, not ignored.
 ///

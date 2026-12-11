@@ -24,7 +24,7 @@ ChElevationFunction::ChElevationFunction(Function f) : m_function(std::move(f)) 
         throw std::invalid_argument("ChElevationFunction: empty function");
 }
 
-std::optional<double> ChElevationFunction::GetHeight(double lon_deg, double lat_deg, int) const {
+std::optional<double> ChElevationFunction::GetHeight(double lon_deg, double lat_deg, double) const {
     return m_function(lon_deg, lat_deg);
 }
 

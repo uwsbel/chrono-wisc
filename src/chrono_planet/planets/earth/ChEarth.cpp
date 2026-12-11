@@ -24,7 +24,7 @@ namespace planet {
 
 ChEarth::ChEarth() {
     SetDataDir(GetChronoDataFile("planet/earth/"));
-    AddDem({DEM_MDRS, "mdrs_3dep_10m.tif", 0, 30, "USGS 3DEP, about 10 m, 11 km around the Mars Desert Research Station, Utah"});
+    AddDem({DEM_MDRS, "mdrs_3dep_10m.tif", false, "USGS 3DEP, about 10 m, 11 km around the Mars Desert Research Station, Utah"});
 }
 
 ChPlanetBody ChEarth::GetBody() const {

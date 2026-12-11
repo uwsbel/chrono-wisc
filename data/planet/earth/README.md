@@ -26,7 +26,5 @@ positions are right to the few hundred meters by which the sphere and the ellips
 shape of the ground is unaffected.
 
 `mdrs.json` describes the site as a terrain: this model, level ground beyond its edge, and procedural relief finer
-than the model holds. The level ground is at 1300 m, the model's lowest height, and not at its mean (1389 m): with
-level ground above the station (1373 m) beyond the model, the VSG view from the station showed a sheet of ground
-over the sky. That is a fault in the drawing, not in the data, and is not yet understood. For another place, cut the tile that covers it from 3DEP (United States) or use SRTM or
+than the model holds. The level ground is at the model's mean height, 1389 m. For another place, cut the tile that covers it from 3DEP (United States) or use SRTM or
 Copernicus (worldwide), and pass the raster to `ChEarth::CreateSurface` or name it in a terrain file.

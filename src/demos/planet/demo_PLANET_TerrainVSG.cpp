@@ -59,7 +59,7 @@ int main(int argc, char* argv[]) {
     // GeoTIFF paths from the command line.
     std::vector<ChGeoTiffSource> dems;
     for (int i = 1; i < argc; ++i)
-        dems.push_back({argv[i], 0, 30});
+        dems.push_back({argv[i]});
 
     // One surface for physics and rendering, so the wheels ride the drawn ground.
     auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);

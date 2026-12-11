@@ -158,7 +158,7 @@ int main(int argc, char* argv[]) {
         else if (!std::strcmp(argv[i], "--wireframe"))
             wireframe = true;
         else {
-            dems.push_back({argv[i], 0, 30});
+            dems.push_back({argv[i]});
         }
     }
 

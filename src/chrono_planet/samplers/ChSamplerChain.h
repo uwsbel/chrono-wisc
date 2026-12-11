@@ -43,8 +43,8 @@ class CH_PLANET_API ChSamplerChain : public ChElevationSampler {
     void AddSampler(std::shared_ptr<ChElevationSampler> sampler);
     const std::vector<std::shared_ptr<ChElevationSampler>>& GetSamplers() const { return m_samplers; }
 
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, int zoom) const override;
-    virtual void GetHeightGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& heights) const override;
+    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
+    virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
 
   private:
     std::vector<std::shared_ptr<ChElevationSampler>> m_samplers;

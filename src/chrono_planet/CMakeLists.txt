@@ -156,6 +156,13 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChExposureField.cpp
     procedural/ChCraterLayer.h
     procedural/ChCraterLayer.cpp
+    procedural/ChSizeFrequency.h
+    procedural/ChPowerLawSizeFrequency.h
+    procedural/ChPowerLawSizeFrequency.cpp
+    procedural/ChNeukumSizeFrequency.h
+    procedural/ChNeukumSizeFrequency.cpp
+    procedural/ChMinimumSizeFrequency.h
+    procedural/ChMinimumSizeFrequency.cpp
     procedural/ChRockEnrichment.h
     procedural/ChBedrockEnrichment.h
     procedural/ChBedrockEnrichment.cpp
@@ -168,6 +175,7 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChRoughnessLayer.h
     procedural/ChRoughnessLayer.cpp
     procedural/FieldGrid.h
+    procedural/SphereLattice.h
 )
 source_group("procedural" FILES ${Chrono_PLANET_PROCEDURAL_FILES})
 
@@ -247,6 +255,56 @@ install(TARGETS Chrono_planet
         INCLUDES DESTINATION include/chrono_planet)
 
 #-------------------------------------------------------------------------------
+# Add the Chrono_planet_terraingen library: TerrainGen terrains as samplers and rock fields
+#-------------------------------------------------------------------------------
+
+option(CH_PLANET_ENABLE_TERRAINGEN "Build the TerrainGen adapters of Chrono::Planet (needs the terraingen CMake package)" OFF)
+
+if(CH_PLANET_ENABLE_TERRAINGEN)
+  # A release of https://github.com/alexmaietta/terraingen, or an install of a build of it: point terraingen_DIR at
+  # its lib/cmake/terraingen. Its API is not yet stable; the adapters are written against 0.3.0.
+  find_package(terraingen 0.3 CONFIG REQUIRED)
+  message(STATUS "Add Chrono_planet_terraingen library (TerrainGen ${terraingen_VERSION})")
+
+  set(Chrono_PLANET_TERRAINGEN_FILES
+      terraingen/ChTerrainGenFile.h
+      terraingen/ChTerrainGenFile.cpp
+      terraingen/ChTerrainGenRocks.h
+      terraingen/ChTerrainGenRocks.cpp
+      terraingen/ChTerrainGenSampler.h
+      terraingen/ChTerrainGenSampler.cpp
+  )
+  source_group("terraingen" FILES ${Chrono_PLANET_TERRAINGEN_FILES})
+
+  add_library(Chrono_planet_terraingen ${Chrono_PLANET_TERRAINGEN_FILES})
+  add_library(Chrono::planet_terraingen ALIAS Chrono_planet_terraingen)
+
+  set_target_properties(Chrono_planet_terraingen PROPERTIES DEBUG_POSTFIX ${CH_DEBUG_POSTFIX})
+
+  if(CH_STATIC)
+    set_target_properties(Chrono_planet_terraingen PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  endif()
+
+  if(MSVC)
+    set_target_properties(Chrono_planet_terraingen PROPERTIES MSVC_RUNTIME_LIBRARY ${CH_MSVC_RUNTIME_LIBRARY})
+  endif()
+
+  target_compile_definitions(Chrono_planet_terraingen PRIVATE $<$<COMPILE_LANGUAGE:CXX>:CH_API_COMPILE_PLANET>)
+  # For code that uses the adapters only where they were built
+  target_compile_definitions(Chrono_planet_terraingen INTERFACE CHRONO_PLANET_TERRAINGEN)
+
+  # TerrainGen's headers are not part of the adapters' own, so it is linked privately
+  target_link_libraries(Chrono_planet_terraingen PUBLIC Chrono_planet PRIVATE terraingen::terraingen)
+
+  install(TARGETS Chrono_planet_terraingen
+          EXPORT ChronoTargets
+          RUNTIME DESTINATION bin
+          LIBRARY DESTINATION lib
+          ARCHIVE DESTINATION lib
+          INCLUDES DESTINATION include/chrono_planet)
+endif()
+
+#-------------------------------------------------------------------------------
 # Install files
 #-------------------------------------------------------------------------------
 
@@ -258,6 +316,7 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         PATTERN "core" EXCLUDE
         PATTERN "GeoTIFFLoader.h" EXCLUDE
         PATTERN "FieldGrid.h" EXCLUDE
+        PATTERN "SphereLattice.h" EXCLUDE
         PATTERN "LodChecks.h" EXCLUDE
         PATTERN "CoordinateSystems.h" EXCLUDE
         PATTERN "Quadtree.h" EXCLUDE

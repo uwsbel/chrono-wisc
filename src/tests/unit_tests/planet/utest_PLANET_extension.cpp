@@ -48,7 +48,7 @@ namespace {
 // A planet the module does not ship: a small body with a swell and one elevation model in its catalog.
 class Pebble : public ChPlanetPreset {
   public:
-    Pebble() { AddDem({"survey", "pebble_survey.tif", 0, 30, "a survey nobody flew"}); }
+    Pebble() { AddDem({"survey", "pebble_survey.tif", false, "a survey nobody flew"}); }
     virtual ChPlanetBody GetBody() const override { return ChPlanetBody("Pebble", 5000.0, 0.01); }
     virtual std::shared_ptr<ChFilterChain> CreateFilterChain() const override {
         auto chain = chrono_types::make_shared<ChFilterChain>();
@@ -114,8 +114,8 @@ TEST(PlanetExtension, TerrainFileMatchesCode) {
     const auto from_code = moon.CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE});
     const ChGeoGrid grid{30.70, 20.15, 1e-3, 1e-3, 48, 1e-3};
     std::vector<double> a, b;
-    from_file->GetElevationGrid(grid, 12, a);
-    from_code->GetElevationGrid(grid, 12, b);
+    from_file->GetElevationGrid(grid, a);
+    from_code->GetElevationGrid(grid, b);
     ASSERT_EQ(a.size(), b.size());
     for (size_t k = 0; k < a.size(); ++k)
         ASSERT_DOUBLE_EQ(a[k], b[k]) << "sample " << k;
@@ -225,14 +225,14 @@ TEST(PlanetExtension, RastersInMemory) {
     plateau.geo_transform = {10.0, 0.01, 0.0, 12.0, 0.0, -0.01};
     ChGeoTiffSource plateau_options;
     plateau_options.path = "plateau";
-    plateau_options.min_zoom = 5;  // an overlay
+    plateau_options.overlay = true;
     plateau_options.feather_m = 3000;
     stack.AddSource(plateau, plateau_options);
     EXPECT_EQ(stack.GetNumSources(), 2);
 
-    EXPECT_NEAR(stack.GetHeight(11.0, 11.0, 0).value(), 100.0, 1e-9);  // well inside the overlay, at any zoom
-    EXPECT_NEAR(stack.GetHeight(40.0, -30.0, 9).value(), 0.0, 1e-9);   // far from it
-    const double ramp = stack.GetHeight(10.05, 11.0, 9).value();       // 5 pixels in from its west edge
+    EXPECT_NEAR(stack.GetHeight(11.0, 11.0, 5.0).value(), 100.0, 1e-9);  // well inside the overlay, at any spacing
+    EXPECT_NEAR(stack.GetHeight(40.0, -30.0, 1e-3).value(), 0.0, 1e-9);   // far from it
+    const double ramp = stack.GetHeight(10.05, 11.0, 1e-3).value();       // 5 pixels in from its west edge
     EXPECT_GT(ramp, 1.0);
     EXPECT_LT(ramp, 99.0);
 
@@ -256,7 +256,7 @@ TEST(PlanetExtension, ShippedPlanets) {
         const double step = 2.0 / surface->GetBody().GetMetersPerDegree();
         const ChGeoGrid grid{12.3, -4.5, step, step, 32, step};
         std::vector<double> heights;
-        surface->GetElevationGrid(grid, 15, heights);
+        surface->GetElevationGrid(grid, heights);
         double lowest = 1e30, highest = -1e30, worst = 0;
         for (int j = 0; j < grid.n; ++j)
             for (int i = 0; i < grid.n; ++i) {
@@ -264,7 +264,7 @@ TEST(PlanetExtension, ShippedPlanets) {
                 ASSERT_TRUE(std::isfinite(h)) << name;
                 lowest = std::min(lowest, h);
                 highest = std::max(highest, h);
-                worst = std::max(worst, std::abs(h - surface->GetElevationAtZoom(grid.lon0 + i * step, grid.lat0 + j * step, 15, step)));
+                worst = std::max(worst, std::abs(h - surface->GetElevation(grid.lon0 + i * step, grid.lat0 + j * step, step)));
             }
         EXPECT_GT(highest - lowest, 0.05) << name;
         EXPECT_LT(worst, 1e-6) << name;
@@ -285,12 +285,12 @@ TEST(PlanetExtension, MarsDesertResearchStation) {
     const auto site = ReadSurfaceJSON(earth.GetDataDir() + "mdrs.json");
     EXPECT_EQ(site->GetBody().GetName(), "Earth");
     const double lon = -110.7919, lat = 38.4064;
-    const auto data = site->GetDataElevation(lon, lat, 15);
+    const auto data = site->GetDataElevation(lon, lat);
     ASSERT_TRUE(data.has_value());
     EXPECT_NEAR(*data, 1373.0, 3.0);                           // the model's height at the station
     EXPECT_NEAR(site->GetElevation(lon, lat), *data, 5.0);     // the filters add meters, not hills
-    EXPECT_FALSE(site->GetDataElevation(lon + 1.0, lat, 15));  // off the model: the level fallback
-    EXPECT_NEAR(site->GetElevation(lon + 1.0, lat), 1300.0, 5.0);
+    EXPECT_FALSE(site->GetDataElevation(lon + 1.0, lat));  // off the model: the level fallback
+    EXPECT_NEAR(site->GetElevation(lon + 1.0, lat), 1389.0, 5.0);
 }
 
 // A terrain file can name an image of the ground for a renderer; the surface is the same with or without it.

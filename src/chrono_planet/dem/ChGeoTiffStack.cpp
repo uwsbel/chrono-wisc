@@ -141,10 +141,11 @@ struct ChGeoTiffStack::Impl {
         bool complete() const { return distancePx.empty(); }
     };
 
-    // One registered raster with its footprint, zoom range and validity mask.
+    // One registered raster with its footprint, pixel size and validity mask.
     struct Source {
         std::shared_ptr<GeoTIFFLoader> loader;
-        int minZoom, maxZoom;
+        bool overlay;
+        double pixelDeg;   // ground size of a pixel, as an angle on the body
         double minLon, maxLon, minLat, maxLat;   // degrees
         bool isGeographic;
         TransformPtr toDataset;   // lon/lat -> ds, projected sources only
@@ -153,8 +154,8 @@ struct ChGeoTiffStack::Impl {
 
     // Does a lon/lat rect meet a source's footprint, at any wrap of longitude.
     [[nodiscard]] static bool meets(const Source& source, double minLon, double maxLon, double minLat, double maxLat);
-    // The base the zoom picks, then every overlay the rect meets, in the order added.
-    void compositeGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const;
+    // The base the grid's spacing picks, then every overlay the rect meets, in the order added.
+    void compositeGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
     // Validity mask of a raster, feathered over a fixed ground distance. edgesInvalid fades the
     // raster's own border too, which overlays need and a global base must not have.
     [[nodiscard]] static ValidityMask validityMaskOf(const GeoTIFFLoader& raster, double pixelMetres, double minValid, bool edgesInvalid,
@@ -218,28 +219,26 @@ bool ChGeoTiffStack::Impl::meets(const Source& source, double minLon, double max
     return false;
 }
 
-void ChGeoTiffStack::Impl::compositeGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const {
+void ChGeoTiffStack::Impl::compositeGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
     const auto [lon0, lat0, stepLon, stepLat, side, spacing] = grid;
     const size_t n = static_cast<size_t>(side) * side;
     const double lon1 = lon0 + (side - 1) * stepLon, lat1 = lat0 + (side - 1) * stepLat;
     const double minLon = std::min(lon0, lon1), maxLon = std::max(lon0, lon1), minLat = std::min(lat0, lat1), maxLat = std::max(lat0, lat1);
 
-    // The base: of the whole-body rasters, the narrowest whose zooms hold this one, else the finest.
+    // The base: of the base rasters here, the coarsest whose pixels are no larger than the spacing asked, since it
+    // holds all a sampling that coarse can show and is the cheapest to read; if none is that fine, the finest.
     const Source* base = nullptr;
-    int smallestZoomRange = std::numeric_limits<int>::max(), finestBaseZoom = std::numeric_limits<int>::min();
-    bool holdsZoom = false;
+    bool resolves = false;
     for (const auto& source : sources_) {
-        if (source.minZoom != 0 || !meets(source, minLon, maxLon, minLat, maxLat)) {
+        if (source.overlay || !meets(source, minLon, maxLon, minLat, maxLat)) {
             continue;
         }
-        if (zoom <= source.maxZoom) {
-            if (!holdsZoom || source.maxZoom - source.minZoom < smallestZoomRange) {
-                smallestZoomRange = source.maxZoom - source.minZoom;
+        if (spacing > 0.0 && source.pixelDeg <= spacing) {
+            if (!resolves || source.pixelDeg > base->pixelDeg) {
                 base = &source;
-                holdsZoom = true;
+                resolves = true;
             }
-        } else if (!holdsZoom && source.maxZoom > finestBaseZoom) {
-            finestBaseZoom = source.maxZoom;
+        } else if (!resolves && (!base || source.pixelDeg < base->pixelDeg)) {
             base = &source;
         }
     }
@@ -254,7 +253,7 @@ void ChGeoTiffStack::Impl::compositeGrid(const ChGeoGrid& grid, int zoom, std::v
     }
     // Each overlay over what is under it, by its own weight: 1 well inside it, 0 at its edges and holes.
     for (const auto& source : sources_) {
-        if (source.minZoom == 0 || !meets(source, minLon, maxLon, minLat, maxLat)) {
+        if (!source.overlay || !meets(source, minLon, maxLon, minLat, maxLat)) {
             continue;
         }
         const auto over = reconstructGrid(source, grid);
@@ -270,19 +269,19 @@ void ChGeoTiffStack::Impl::compositeGrid(const ChGeoGrid& grid, int zoom, std::v
     }
 }
 
-void ChGeoTiffStack::GetHeightGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& out) const {
+void ChGeoTiffStack::GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
     const auto [lon0, lat0, stepLon, stepLat, side, spacing] = grid;
     if (side <= 0) {
         throw std::invalid_argument("ChGeoTiffStack::GetHeightGrid: n must be positive");
     }
     const size_t n = static_cast<size_t>(side) * side;
     out.assign(n, std::numeric_limits<double>::quiet_NaN());
-    m_impl->compositeGrid(grid, zoom, out);
+    m_impl->compositeGrid(grid, out);
 }
 
-std::optional<double> ChGeoTiffStack::GetHeight(double lonDeg, double latDeg, int zoom) const {
+std::optional<double> ChGeoTiffStack::GetHeight(double lon_deg, double lat_deg, double spacing_deg) const {
     std::vector<double> h;
-    GetHeightGrid(ChGeoGrid{lonDeg, latDeg, 1e-7, 1e-7, 1, 0}, zoom, h);
+    GetHeightGrid(ChGeoGrid{lon_deg, lat_deg, 1e-7, 1e-7, 1, spacing_deg}, h);
     if (std::isnan(h[0])) {
         return std::nullopt;
     }
@@ -316,9 +315,6 @@ ChGeoTiffStack::Impl::Impl(const ChPlanetBody& body) : radiusM_(body.GetRadius()
 
 void ChGeoTiffStack::Impl::addSource(std::shared_ptr<GeoTIFFLoader> ldr, const ChGeoTiffSource& opt) {
     const std::string file = opt.path.empty() ? std::string("a raster in memory") : opt.path;
-    if (opt.min_zoom > opt.max_zoom) {
-        throw std::runtime_error("min_zoom exceeds max_zoom for " + file);
-    }
     if (opt.nodata) {
         ldr->setNodata(*opt.nodata);
     }
@@ -368,14 +364,14 @@ void ChGeoTiffStack::Impl::addSource(std::shared_ptr<GeoTIFFLoader> ldr, const C
         toLonLat->Transform(4, lon, lat);
     }
 
-    Source src{ldr, opt.min_zoom, opt.max_zoom,
+    const double pixelMetres = std::abs(gt[1]) * (dsIsGeo ? radiusM_ * CH_PI / 180.0 : 1.0);
+    Source src{ldr, opt.overlay, pixelMetres / (radiusM_ * CH_PI / 180.0),
                *std::min_element(lon, lon + 4), *std::max_element(lon, lon + 4),
                *std::min_element(lat, lat + 4), *std::max_element(lat, lat + 4),
                dsIsGeo, std::move(toDataset)};
     // Overlays fade to what is under them at their edges and holes. A base source is used to its edges,
     // and gets a mask only if it has holes, so they read as no data instead of the nodata sentinel.
-    const double pixelMetres = std::abs(gt[1]) * (dsIsGeo ? radiusM_ * CH_PI / 180.0 : 1.0);
-    if (opt.min_zoom > 0) {
+    if (opt.overlay) {
         src.mask = validityMaskOf(*ldr, pixelMetres, opt.min_valid, true, opt.feather_m);
     } else {
         const bool hasNodata = ldr->hasNodata();

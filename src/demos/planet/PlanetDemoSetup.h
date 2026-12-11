@@ -27,6 +27,9 @@
 
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChPlanetTerrainFile.h"
+#ifdef CHRONO_PLANET_TERRAINGEN
+#include "chrono_planet/terraingen/ChTerrainGenFile.h"
+#endif
 #include "chrono_planet/planets/moon/ChMoon.h"
 
 /// A surface of a preset planet for a demo, shared by its physics and its renderer. With one path to a JSON terrain
@@ -41,8 +44,12 @@ inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreatePresetSurface(cons
     std::shared_ptr<ChPlanetSurface> surface;
     try {
         const auto is_terrain_file = [](const std::string& path) { return path.size() > 5 && path.compare(path.size() - 5, 5, ".json") == 0; };
-        if (rasters.size() == 1 && is_terrain_file(rasters[0].path))
+        if (rasters.size() == 1 && is_terrain_file(rasters[0].path)) {
+#ifdef CHRONO_PLANET_TERRAINGEN
+            RegisterTerrainGenTypes();  // so that a terrain file can name a TerrainGen terrain
+#endif
             surface = ReadSurfaceJSON(rasters[0].path);
+        }
         else
             surface = preset.CreateSurface(rasters, zoom);
         surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_deg));
@@ -68,8 +75,12 @@ inline std::shared_ptr<chrono::planet::ChPlanetSurface> CreateDemoSurface(
     try {
         const ChMoon moon;
         const auto is_terrain_file = [](const std::string& path) { return path.size() > 5 && path.compare(path.size() - 5, 5, ".json") == 0; };
-        if (geotiffs.size() == 1 && is_terrain_file(geotiffs[0].path))
+        if (geotiffs.size() == 1 && is_terrain_file(geotiffs[0].path)) {
+#ifdef CHRONO_PLANET_TERRAINGEN
+            RegisterTerrainGenTypes();  // so that a terrain file can name a TerrainGen terrain
+#endif
             surface = ReadSurfaceJSON(geotiffs[0].path);
+        }
         else if (geotiffs.empty())
             surface = moon.CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE}, zoom);
         else

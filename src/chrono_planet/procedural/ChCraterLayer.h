@@ -25,6 +25,7 @@
 
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/procedural/ChReliefLayer.h"
+#include "chrono_planet/procedural/ChSizeFrequency.h"
 
 namespace chrono {
 namespace planet {
@@ -56,8 +57,15 @@ class CH_PLANET_API ChCraterLayer : public ChReliefLayer {
     struct Params {
         /// Class diameters (km), strictly decreasing.
         std::vector<double> diameters_km;
-        /// Per-class probability, in [0, 1], that a jitter cell holds a crater. Same length as diameters_km.
+        /// Per-class probability, in [0, 1], that a jitter cell holds a crater. Same length as diameters_km, or
+        /// empty with `distribution`.
         std::vector<double> densities;
+        /// How many craters of each size the ground holds, in place of `densities`: each class then takes the
+        /// craters from its own diameter down to the next class's (half its own, for the last), in the number the
+        /// distribution gives for that range, so the counts of the craters laid down follow it. A class's cells are
+        /// 2.5 of its diameters across and hold one crater at most, which caps a class near the lunar equilibrium:
+        /// a distribution asking for more is held to that.
+        std::shared_ptr<const ChSizeFrequency> distribution;
 
         double complex_diameter_km = 0;  ///< simple-to-complex transition diameter (km)
         double simple_depth_ratio = 0;   ///< simple crater depth / diameter
@@ -88,6 +96,11 @@ class CH_PLANET_API ChCraterLayer : public ChReliefLayer {
     ~ChCraterLayer();
 
     const Params& GetParams() const;
+
+    /// Number of size classes, and the probability that a jitter cell of a class holds a crater: the density
+    /// given, or the one derived from the distribution.
+    int GetNumClasses() const;
+    double GetClassDensity(int size_class) const;
 
     /// Craters of diameter >= min_diameter (m) whose centers lie in a longitude/latitude rectangle (degrees),
     /// half-open on the max edges. Diameters, depths and rims are the full-resolution values; a query spacing

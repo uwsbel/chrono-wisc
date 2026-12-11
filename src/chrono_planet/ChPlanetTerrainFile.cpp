@@ -24,6 +24,9 @@
 #include "chrono_planet/dem/ChGeoTiffStack.h"
 #include "chrono_planet/procedural/ChBaseReliefLayer.h"
 #include "chrono_planet/procedural/ChCraterLayer.h"
+#include "chrono_planet/procedural/ChMinimumSizeFrequency.h"
+#include "chrono_planet/procedural/ChNeukumSizeFrequency.h"
+#include "chrono_planet/procedural/ChPowerLawSizeFrequency.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
 #include "chrono_planet/procedural/ChRoughnessLayer.h"
 #include "chrono_planet/samplers/ChNoiseElevation.h"
@@ -120,7 +123,7 @@ std::shared_ptr<ChElevationSampler> CreateRasters(const Value& entry, const Cont
     auto stack = chrono_types::make_shared<ChGeoTiffStack>(context.body);
     for (const Value& item : RequireList(entry, what, "Sources").GetArray()) {
         ChPlanetTerrainFactory::CheckMembers(item, what + " source",
-                                             {"Dem", "File", "Min Zoom", "Max Zoom", "Band", "Scale", "Offset", "Values Are Radii", "Use Band Scale Offset", "No Data",
+                                             {"Dem", "File", "Overlay", "Band", "Scale", "Offset", "Values Are Radii", "Use Band Scale Offset", "No Data",
                                               "Min Valid", "Feather"});
         ChGeoTiffSource source;
         if (item.HasMember("Dem")) {
@@ -134,8 +137,7 @@ std::shared_ptr<ChElevationSampler> CreateRasters(const Value& entry, const Cont
         } else {
             source.path = context.Resolve(Require<std::string>(item, what, "File"));
         }
-        Read(item, what, "Min Zoom", source.min_zoom);
-        Read(item, what, "Max Zoom", source.max_zoom);
+        Read(item, what, "Overlay", source.overlay);
         Read(item, what, "Band", source.band);
         Read(item, what, "Scale", source.scale);
         Read(item, what, "Offset", source.offset);
@@ -204,15 +206,42 @@ std::shared_ptr<ChSurfaceFilter> CreateBaseRelief(const Value& entry, const Cont
     return chrono_types::make_shared<ChBaseReliefLayer>(p);
 }
 
+// A size-frequency distribution: {"Type": "Power Law", "Coefficient": c, "Slope": b}, {"Type": "Neukum", "Age": Gyr},
+// or {"Type": "Minimum", "Distributions": [two of them]}.
+std::shared_ptr<const ChSizeFrequency> CreateSizeFrequency(const Value& entry) {
+    if (!entry.IsObject() || !entry.HasMember("Type") || !entry["Type"].IsString())
+        Fail("a distribution", "must be an object with a \"Type\"");
+    const std::string type = entry["Type"].GetString();
+    const std::string what = "distribution \"" + type + "\"";
+    if (type == "Power Law") {
+        ChPlanetTerrainFactory::CheckMembers(entry, what, {"Coefficient", "Slope"});
+        return chrono_types::make_shared<ChPowerLawSizeFrequency>(Require<double>(entry, what, "Coefficient"), Require<double>(entry, what, "Slope"));
+    }
+    if (type == "Neukum") {
+        ChPlanetTerrainFactory::CheckMembers(entry, what, {"Age"});
+        return chrono_types::make_shared<ChNeukumSizeFrequency>(Require<double>(entry, what, "Age"));
+    }
+    if (type == "Minimum") {
+        ChPlanetTerrainFactory::CheckMembers(entry, what, {"Distributions"});
+        const Value& list = RequireList(entry, what, "Distributions");
+        if (list.Size() != 2)
+            Fail(what, "\"Distributions\" must hold two distributions");
+        return chrono_types::make_shared<ChMinimumSizeFrequency>(CreateSizeFrequency(list[0]), CreateSizeFrequency(list[1]));
+    }
+    Fail(what, "no such type (known: Minimum, Neukum, Power Law)");
+}
+
 std::shared_ptr<ChSurfaceFilter> CreateCraters(const Value& entry, const Context& context) {
     const std::string what = "filter \"Craters\"";
     ChPlanetTerrainFactory::CheckMembers(entry, what,
-                                         {"Diameters", "Densities", "Complex Diameter", "Simple Depth Ratio", "Simple Rim Ratio", "Complex Depth Coefficient",
+                                         {"Diameters", "Densities", "Distribution", "Complex Diameter", "Simple Depth Ratio", "Simple Rim Ratio", "Complex Depth Coefficient",
                                           "Complex Depth Exponent", "Complex Rim Coefficient", "Complex Rim Exponent", "Floor Flattening", "Peak Diameter Ratio",
                                           "Peak Height Ratio", "Shallow Below", "Shallow At", "Shallow Depth Ratio", "Seed"});
     ChCraterLayer::Params p;
     Read(entry, what, "Diameters", p.diameters_km);  // km, as the parameters
     Read(entry, what, "Densities", p.densities);
+    if (entry.HasMember("Distribution"))
+        p.distribution = CreateSizeFrequency(entry["Distribution"]);
     Read(entry, what, "Complex Diameter", p.complex_diameter_km);
     Read(entry, what, "Simple Depth Ratio", p.simple_depth_ratio);
     Read(entry, what, "Simple Rim Ratio", p.simple_rim_ratio);

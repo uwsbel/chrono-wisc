@@ -26,13 +26,13 @@ constexpr double kNoData = std::numeric_limits<double>::quiet_NaN();
 
 ChElevationSampler::~ChElevationSampler() = default;
 
-void ChElevationSampler::GetHeightGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& heights) const {
+void ChElevationSampler::GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
     const int n = grid.n;
     heights.resize(static_cast<size_t>(n) * n);
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i)
             heights[static_cast<size_t>(j) * n + i] =
-                GetHeight(grid.lon0 + i * grid.step_lon, grid.lat0 + j * grid.step_lat, zoom).value_or(kNoData);
+                GetHeight(grid.lon0 + i * grid.step_lon, grid.lat0 + j * grid.step_lat, grid.spacing).value_or(kNoData);
 }
 
 }  // namespace planet

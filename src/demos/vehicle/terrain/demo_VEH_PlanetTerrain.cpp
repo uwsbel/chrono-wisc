@@ -58,7 +58,7 @@ int main(int argc, char* argv[]) {
     // DEM stack from the command line: each argument is a GeoTIFF serving all zooms.
     std::vector<ChGeoTiffSource> dems;
     for (int i = 1; i < argc; ++i)
-        dems.push_back({argv[i], 0, 30});
+        dems.push_back({argv[i]});
 
     std::shared_ptr<ChPlanetSurface> surface;
     try {

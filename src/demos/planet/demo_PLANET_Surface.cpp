@@ -72,7 +72,7 @@ int main(int argc, char* argv[]) {
 
     std::vector<ChGeoTiffSource> dems;
     for (int i = 1; i < argc; ++i)
-        dems.push_back({argv[i], 0, 30});
+        dems.push_back({argv[i]});
 
     const std::string out_dir = GetChronoOutputPath() + "PLANET_Surface";
     if (!CreateOutputDirectory(out_dir)) {
@@ -88,13 +88,12 @@ int main(int argc, char* argv[]) {
     std::cout << "\n--- Site " << site_lon << " E, " << site_lat << " N ---\n";
     std::cout << "DEM stack:\n";
     for (const auto& d : dems)
-        std::cout << "  " << d.path << "  (zooms " << d.min_zoom << "-" << d.max_zoom << ")\n";
+        std::cout << "  " << d.path << (d.overlay ? "  (overlay)\n" : "  (base)\n");
     if (dems.empty())
         for (const char* r : {ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE}) {
             const ChMoon moon;
             const ChGeoTiffSource d = moon.GetDemSource(r);
-            std::cout << "  " << moon.GetDem(r).description << ": " << d.path << "  (zooms " << d.min_zoom << "-"
-                      << d.max_zoom << ")\n";
+            std::cout << "  " << moon.GetDem(r).description << ": " << d.path << (d.overlay ? "  (overlay)\n" : "  (base)\n");
         }
     // One surface at the physics zoom, shared with the quadtree below. Its layers are queried one by one to
     // show how each term changes with zoom.
@@ -106,15 +105,15 @@ int main(int argc, char* argv[]) {
     const auto rock_layer = surface->FindFilter<ChRockLayer>();
     const auto roughness_layer = surface->FindFilter<ChRoughnessLayer>();
 
-    std::cout << "\nElevation terms at the site by sampling zoom. The DEM stack serves each zoom from its\n"
-                 "finest source for that zoom; the procedural layers only keep the features a mesh at that\n"
+    std::cout << "\nElevation terms at the site by sampling zoom. The DEM stack serves each spacing from the\n"
+                 "base raster that suits it, under its overlays; the procedural layers only keep the features a mesh at that\n"
                  "zoom resolves, so finer zooms add finer craters, rock beds and roughness (spacing is the\n"
                  "tile vertex spacing):\n";
     std::cout << std::setprecision(4);
     const double base = base_layer->GetHeight(site_lon, site_lat, 0);
     for (int z = 8; z <= 17; ++z) {
         const double spacing = surface->GetSampleSpacingAtZoom(z);
-        const auto dem = surface->GetDataElevation(site_lon, site_lat, z);
+        const auto dem = surface->GetDataElevation(site_lon, site_lat, spacing);
         const double craters = crater_layer->GetHeight(site_lon, site_lat, spacing);
         const double beds = rock_layer->GetHeight(site_lon, site_lat, spacing);
         const double rough = roughness_layer->GetHeight(site_lon, site_lat, spacing);

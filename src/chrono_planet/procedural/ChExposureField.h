@@ -51,7 +51,7 @@ class CH_PLANET_API ChExposureField {
         double rise_rock = 0.035;    ///< standing this much of the reach above them or more: bedrock
         double slope_soil = 0.20;    ///< slope (rise/run) at or under which soil holds
         double slope_rock = 0.40;    ///< slope at or over which none does
-        int zoom = 15;               ///< level of detail the data is read at
+        double data_spacing = 0;     ///< sample spacing (m) the data is read at; 0 for the finest it has
         double floor_cover = 0.0;    ///< share of level ground that is bedrock too, in patches; 0 for none
         double floor_patch = 60.0;   ///< how far across those patches are (m)
     };

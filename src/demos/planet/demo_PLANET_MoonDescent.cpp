@@ -237,7 +237,7 @@ int main(int argc, char* argv[]) {
         else if (!std::strcmp(argv[i], "--no-rocks"))
             use_rocks = false;
         else
-            dems.push_back({argv[i], 0, 30});
+            dems.push_back({argv[i]});
     }
     const double end_time = hold_time + descent_time + follow_time;
     std::cout << "Material: " << (hapke ? "Hapke" : "Lambertian") << ", " << end_time << " s" << std::endl;

@@ -77,6 +77,19 @@ the `Chrono_planet_vsg` library with `ChPlanetVisualizationVSG`, a plugin for
 visual demos.
 
 
+## TerrainGen (optional)
+
+To put [TerrainGen](https://github.com/alexmaietta/terraingen) terrains under a
+planet surface, download a TerrainGen release for your platform (or build and
+install it), and configure Chrono with
+
+- `CH_PLANET_ENABLE_TERRAINGEN=ON`
+- `terraingen_DIR=<TerrainGen>/lib/cmake/terraingen`
+
+This builds the `Chrono_planet_terraingen` library and its unit tests, and lets
+the planet demos read terrain files that name a TerrainGen terrain. The
+adapters are written against TerrainGen 0.3.0, whose API is not yet stable.
+
 ## Elevation data for the Moon
 
 The Moon preset ships two LOLA elevation models in `data/planet/moon`, and

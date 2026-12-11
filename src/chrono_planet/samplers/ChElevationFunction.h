@@ -38,7 +38,7 @@ class CH_PLANET_API ChElevationFunction : public ChElevationSampler {
 
     explicit ChElevationFunction(Function f);
 
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, int zoom) const override;
+    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
 
   private:
     Function m_function;

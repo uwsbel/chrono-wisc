@@ -24,11 +24,11 @@ namespace planet {
 
 ChMoon::ChMoon() {
     SetDataDir(GetChronoDataFile("planet/moon/"));
-    AddDem({DEM_GLOBAL_LOW_RES, "ldem_4_global.tif", 0, 2, "LOLA global, 4 px/deg (~7.6 km)"});
-    AddDem({DEM_GLOBAL, "ldem_64_fixed.tif", 0, 4, "LOLA global, 64 px/deg (~474 m)"});
-    AddDem({DEM_APOLLO17_LANDING_SITE, "ldem_1024_apollo_region.tif", 5, 30, "LOLA Apollo 17 region, 1024 px/deg (~30 m)"});
-    AddDem({DEM_APOLLO17_SLDEM2015, "sldem2015_apollo17.tif", 5, 7, "SLDEM2015 around Apollo 17, 512 px/deg (~59 m)"});
-    AddDem({DEM_APOLLO17_NAC_DTM, "NAC_DTM_APOLLO17.TIF", 8, 30, "LROC NAC DTM of Taurus-Littrow, 5 m/px"});
+    AddDem({DEM_GLOBAL_LOW_RES, "ldem_4_global.tif", false, "LOLA global, 4 px/deg (~7.6 km)"});
+    AddDem({DEM_GLOBAL, "ldem_64_fixed.tif", false, "LOLA global, 64 px/deg (~474 m)"});
+    AddDem({DEM_APOLLO17_LANDING_SITE, "ldem_1024_apollo_region.tif", true, "LOLA Apollo 17 region, 1024 px/deg (~30 m)"});
+    AddDem({DEM_APOLLO17_SLDEM2015, "sldem2015_apollo17.tif", true, "SLDEM2015 around Apollo 17, 512 px/deg (~59 m)"});
+    AddDem({DEM_APOLLO17_NAC_DTM, "NAC_DTM_APOLLO17.TIF", true, "LROC NAC DTM of Taurus-Littrow, 5 m/px"});
 }
 
 ChPlanetBody ChMoon::GetBody() const {

@@ -12,8 +12,8 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// A stack of GeoTIFF (or any GDAL raster) elevation models, each valid over a
-// range of quadtree zooms, blended into one elevation source.
+// A stack of GeoTIFF (or any GDAL raster) elevation models, base rasters under
+// overlays, blended into one elevation source.
 //
 // =============================================================================
 
@@ -55,8 +55,7 @@ namespace planet {
 /// - A global raster is not bridged across its own wrap edge: the last pixel column before it has no data.
 struct CH_PLANET_API ChGeoTiffSource {
     std::string path;               ///< file path, absolute or relative to the working directory
-    int min_zoom = 0;               ///< 0: a base raster, covering the whole body. Above 0: an overlay, laid over the base
-    int max_zoom = 30;              ///< for a base raster, the finest quadtree zoom it serves. Not used for an overlay
+    bool overlay = false;           ///< false: a base raster, the ground itself. True: an overlay, laid over the base
     int band = 1;                   ///< 1-based raster band holding the elevations
     double scale = 1.0;             ///< multiplier applied to the values, e.g. 1000 for kilometers
     double offset = 0.0;            ///< offset added after scaling (m)
@@ -70,12 +69,13 @@ struct CH_PLANET_API ChGeoTiffSource {
 
 /// Elevation source backed by a stack of rasters: a base under overlays.
 ///
-/// The base is a whole-body raster (min_zoom 0). With several, a query's zoom picks one: the one whose zoom range
-/// holds it (the narrowest, if several do), else the finest, so a coarse global model serves distant tiles and a
-/// finer one the nearer. Over the base every overlay (min_zoom over 0) a query meets is laid, in the order the
+/// The base is the ground itself, usually a whole-body raster. With several, the spacing a query samples at picks
+/// one: the coarsest whose pixels are no larger than that spacing, since it holds all a sampling that coarse can
+/// show, else the finest; so a coarse global model serves distant tiles and a finer one the nearer. A query knows
+/// nothing of quadtree zooms. Over the base every overlay (ChGeoTiffSource::overlay) a query meets is laid, in the order the
 /// overlays were added, coarser first, each fading into what is under it over its own feather
 /// (ChGeoTiffSource::feather_m) at its edges and holes. Which overlays a point gets depends on where it is, not
-/// on the zoom asked, so tiles of different zooms meet on one ground. A coarse tile over a fine overlay reads that
+/// on the spacing asked, so coarse and fine tiles meet on one ground. A coarse tile over a fine overlay reads that
 /// overlay at the tile's own spacing, without filtering it first.
 ///
 /// Where nothing covers a point, the source reports no data. Nodata pixels are never interpolated into heights,
@@ -118,9 +118,9 @@ class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
 
     const ChPlanetBody& GetBody() const { return m_body; }
 
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, int zoom) const override;
+    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
 
-    virtual void GetHeightGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& heights) const override;
+    virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
 
   private:
     ChPlanetBody m_body;

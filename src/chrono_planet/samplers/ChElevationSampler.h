@@ -41,13 +41,16 @@ class CH_PLANET_API ChElevationSampler {
   public:
     virtual ~ChElevationSampler();
 
-    /// Height (m) at a longitude and latitude (degrees), for a level of detail `zoom`
-    /// (0 is the coarsest quadtree level). Return nullopt where the source has no data.
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, int zoom) const = 0;
+    /// Height (m) at a longitude and latitude (degrees), as sampled every `spacing_deg` (an angle on the body, in
+    /// degrees): a source that holds the ground at several resolutions answers with the one that suits, and one
+    /// that does not ignores it. Zero or less asks for the finest it has. Return nullopt where the source has no data.
+    /// A sampler knows nothing of quadtree levels: the same spacing gives the same height to physics and to a
+    /// renderer, whatever asked.
+    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const = 0;
 
-    /// Heights over a grid (n x n, row-major), NaN where the source has no data. The grid's longitudes
-    /// are not wrapped. The default calls GetHeight per sample; override it when grid evaluation is cheaper.
-    virtual void GetHeightGrid(const ChGeoGrid& grid, int zoom, std::vector<double>& heights) const;
+    /// Heights over a grid (n x n, row-major) sampled at grid.spacing, NaN where the source has no data. The grid's
+    /// longitudes are not wrapped. The default calls GetHeight per sample; override it when grid evaluation is cheaper.
+    virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
 };
 
 /// @} planet_module
