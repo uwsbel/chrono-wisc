@@ -32,7 +32,7 @@
 
 #include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/ChSiteFrame.h"
-#include "chrono_planet/filters/ChSurfaceFilter.h"
+#include "chrono_planet/filters/ChDynamicFilter.h"
 
 namespace chrono {
 namespace planet {
@@ -56,7 +56,7 @@ namespace planet {
 /// terrain then follows those heights rather than the incoming terrain moved down, so relief finer than the
 /// grid, which a wheel presses flat, fades out of compacted ground (see SetFlattenDepth).
 /// All methods are thread-safe.
-class CH_PLANET_API ChDeformationFilter : public ChSurfaceFilter {
+class CH_PLANET_API ChDeformationFilter : public ChDynamicFilter {
   public:
     /// A grid of the given node spacing (m) in a site frame.
     ChDeformationFilter(const ChSiteFrame& site, double spacing);
@@ -112,7 +112,6 @@ class CH_PLANET_API ChDeformationFilter : public ChSurfaceFilter {
     virtual double Apply(double lon_deg, double lat_deg, double spacing_deg, double height) const override;
     virtual void ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
     virtual std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const override;
-    virtual bool IsDynamic() const override { return true; }
 
   private:
     static std::int64_t Key(int i, int j) {

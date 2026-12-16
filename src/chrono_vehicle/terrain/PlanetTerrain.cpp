@@ -90,7 +90,7 @@ void PlanetTerrain::RebuildPatch(const ChVector2d& center) {
     const double lat0 = center_lat - (n - 1) / 2.0 * step_lat;
 
     std::vector<double> h;
-    m_surface->GetElevationGrid(lon0, lat0, step_lon, step_lat, n, h);
+    m_surface->GetElevationGrid(planet::ChGeoGrid{lon0, lat0, step_lon, step_lat, n, m_surface->GetSampleSpacing()}, h);
 
     std::vector<ChVector3d> verts(static_cast<size_t>(n) * n);
     for (int j = 0; j < n; ++j)

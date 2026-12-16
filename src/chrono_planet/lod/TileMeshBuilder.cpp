@@ -145,7 +145,7 @@ ChTileMesh TileMeshBuilder::build(const TileBounds& bounds, int level, TileHeigh
     mesh.maxElevation = geometry.maxElevationM;
     mesh.radius = boundingRadiusM(fine.positionsM, geometry.centerM, skirtDepthM);
     textureBounds(bounds, mesh.uvMin, mesh.uvSize);
-    mesh.vertexData = packVertices(fine, parent, geometry.centerM, skirtDepthM);
+    mesh.vertices = packVertices(fine, parent, geometry.centerM, skirtDepthM);
     return mesh;
 }
 
@@ -210,35 +210,29 @@ TileMeshBuilder::GeometrySummary TileMeshBuilder::summarizeGeometry(const std::v
     return {ChVector3d(cx / double(gridCount), cy / double(gridCount), cz / double(gridCount)), minElev, maxElev};
 }
 
-std::vector<float> TileMeshBuilder::packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
-                                                    const ChVector3d& centerM, double skirtDepthM) {
-    const size_t gridCount = static_cast<size_t>(fine.side) * fine.side;
-    std::vector<float> vertices((gridCount + 4 * fine.side) * ChTileMesh::kFloatsPerVertex);
-    {
-        for (int j = 0; j < fine.side; ++j) {
-            for (int i = 0; i < fine.side; ++i) {
-                const size_t v = static_cast<size_t>(j) * fine.side + i;
-                const ChVector3d positionM = at(fine.positionsM, v);
-                writeVertex(vertices, v, {positionM - centerM, {fine.slopes[v * 2], fine.slopes[v * 2 + 1]}, {fine.uv[v * 2], fine.uv[v * 2 + 1]}, parentPositionAt(fine, parent, j, i) - centerM, parentSlopeAt(fine, parent, j, i)});
-            }
+std::vector<ChTileVertex> TileMeshBuilder::packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
+                                                         const ChVector3d& centerM, double skirtDepthM) {
+    const int n = fine.side;
+    std::vector<ChTileVertex> vertices;
+    vertices.reserve(static_cast<size_t>(n) * n + 4 * n);
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const size_t v = static_cast<size_t>(j) * n + i;
+            vertices.push_back(vertexAt(fine, v, at(fine.positionsM, v) - centerM, parentPositionAt(fine, parent, j, i) - centerM, parentSlopeAt(fine, parent, j, i)));
         }
     }
-    {
-        size_t dst = gridCount;
-        const int n = fine.side;
-        auto skirt = [&](auto&& gridIndexAt) {
-            for (int k = 0; k < n; ++k) {
-                const size_t src = gridIndexAt(k);
-                const ChVector3d skirtPositionM = skirtVertex(at(fine.positionsM, src), skirtDepthM) - centerM;
-                const Slope2 slope{fine.slopes[src * 2], fine.slopes[src * 2 + 1]};
-                writeVertex(vertices, dst++, {skirtPositionM, slope, {fine.uv[src * 2], fine.uv[src * 2 + 1]}, skirtPositionM, slope});
-            }
-        };
-        skirt([n](int k) { return static_cast<size_t>(k); });                 // south row
-        skirt([n](int k) { return static_cast<size_t>((n - 1) * n + k); });   // north row
-        skirt([n](int k) { return static_cast<size_t>(k * n); });             // west column
-        skirt([n](int k) { return static_cast<size_t>(k * n + (n - 1)); });   // east column
-    }
+    // Skirts do not ease in: their parent shape is their own.
+    auto skirt = [&](auto&& gridIndexAt) {
+        for (int k = 0; k < n; ++k) {
+            const size_t src = gridIndexAt(k);
+            const ChVector3d positionM = skirtVertex(at(fine.positionsM, src), skirtDepthM) - centerM;
+            vertices.push_back(vertexAt(fine, src, positionM, positionM, {fine.slopes[src * 2], fine.slopes[src * 2 + 1]}));
+        }
+    };
+    skirt([n](int k) { return static_cast<size_t>(k); });                 // south row
+    skirt([n](int k) { return static_cast<size_t>((n - 1) * n + k); });   // north row
+    skirt([n](int k) { return static_cast<size_t>(k * n); });             // west column
+    skirt([n](int k) { return static_cast<size_t>(k * n + (n - 1)); });   // east column
     return vertices;
 }
 
@@ -341,25 +335,15 @@ double TileMeshBuilder::parentComponentAt(const ParentLattice& parent, const std
     return southValue * (1.0 - rowFraction) + northValue * rowFraction;
 }
 
-void TileMeshBuilder::writeVertex(std::vector<float>& vertices, size_t vertexIndex, const VertexSample& sample) {
-    float* output = &vertices[vertexIndex * ChTileMesh::kFloatsPerVertex];
-    auto writePosition = [&output](const ChVector3d& positionM) {
-        *output++ = static_cast<float>(positionM.x());
-        *output++ = static_cast<float>(positionM.y());
-        *output++ = static_cast<float>(positionM.z());
-    };
-    auto writeSlope = [&output](Slope2 slope) {
-        *output++ = static_cast<float>(slope.east);
-        *output++ = static_cast<float>(slope.north);
-    };
-    writePosition(sample.positionRelativeM);
-    writeSlope(sample.slope);
-    *output++ = sample.tileUV[0];
-    *output++ = sample.tileUV[1];
-    writePosition(sample.parentPositionRelativeM);
-    writeSlope(sample.parentSlope);
+ChTileVertex TileMeshBuilder::vertexAt(const FineGrid& fine, size_t sample, const ChVector3d& positionM,
+                                       const ChVector3d& parentPositionM, Slope2 parentSlope) {
+    auto f = [](double value) { return static_cast<float>(value); };
+    return {{f(positionM.x()), f(positionM.y()), f(positionM.z())},
+            {f(fine.slopes[sample * 2]), f(fine.slopes[sample * 2 + 1])},
+            {fine.uv[sample * 2], fine.uv[sample * 2 + 1]},
+            {f(parentPositionM.x()), f(parentPositionM.y()), f(parentPositionM.z())},
+            {f(parentSlope.east), f(parentSlope.north)}};
 }
-
 
 }  // namespace planet
 }  // namespace chrono

@@ -12,17 +12,11 @@
 // Authors: bgwitt
 // =============================================================================
 
-#include <cmath>
-#include <limits>
 
 #include "chrono_planet/samplers/ChElevationSampler.h"
 
 namespace chrono {
 namespace planet {
-
-namespace {
-constexpr double kNoData = std::numeric_limits<double>::quiet_NaN();
-}
 
 ChElevationSampler::~ChElevationSampler() = default;
 
@@ -31,8 +25,7 @@ void ChElevationSampler::GetHeightGrid(const ChGeoGrid& grid, std::vector<double
     heights.resize(static_cast<size_t>(n) * n);
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i)
-            heights[static_cast<size_t>(j) * n + i] =
-                GetHeight(grid.lon0 + i * grid.step_lon, grid.lat0 + j * grid.step_lat, grid.spacing).value_or(kNoData);
+            heights[static_cast<size_t>(j) * n + i] = GetHeight(grid.lon0 + i * grid.step_lon, grid.lat0 + j * grid.step_lat, grid.spacing);
 }
 
 }  // namespace planet

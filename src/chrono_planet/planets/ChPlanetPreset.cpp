@@ -128,14 +128,5 @@ std::shared_ptr<ChPlanetPreset> ChPlanetPreset::Create(const std::string& name) 
     return found != registry.factories.end() ? found->second() : nullptr;
 }
 
-std::vector<std::string> ChPlanetPreset::GetRegisteredNames() {
-    Registry& registry = GetRegistry();
-    std::lock_guard<std::mutex> lock(registry.mutex);
-    std::vector<std::string> names;
-    for (const auto& entry : registry.factories)
-        names.push_back(entry.first);
-    return names;
-}
-
 }  // namespace planet
 }  // namespace chrono

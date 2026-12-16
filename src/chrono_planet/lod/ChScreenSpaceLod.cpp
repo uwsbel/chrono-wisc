@@ -13,22 +13,21 @@
 // =============================================================================
 
 #include <algorithm>
-#include <cmath>
 #include <stdexcept>
-#include <string>
 
 #include "chrono_planet/lod/ChScreenSpaceLod.h"
-#include "chrono_planet/lod/LodChecks.h"
 
 namespace chrono {
 namespace planet {
 
-ChScreenSpaceLod::ChScreenSpaceLod(double fov, int viewport_height, double max_pixels, double merge_ratio)
-    : m_pixels_per_radian(PixelsPerRadian("ChScreenSpaceLod", fov, viewport_height, max_pixels, merge_ratio)), m_max_pixels(max_pixels), m_merge_ratio(merge_ratio) {}
+ChScreenSpaceLod::ChScreenSpaceLod(double max_pixels, double merge_ratio) : m_max_pixels(max_pixels), m_merge_ratio(merge_ratio) {
+    if (!(max_pixels > 0) || !(merge_ratio >= 1))
+        throw std::invalid_argument("ChScreenSpaceLod: needs a positive max_pixels and a merge_ratio of at least 1");
+}
 
 double ChScreenSpaceLod::GetPixels(const ChLodTile& tile) const {
     // Nearer than a vertex spacing, the tile fills the view whatever its detail
-    return m_pixels_per_radian * tile.spacing / std::max(tile.distance, 1e-3 * tile.spacing);
+    return tile.pixels_per_radian * tile.spacing / std::max(tile.distance, 1e-3 * tile.spacing);
 }
 
 bool ChScreenSpaceLod::ShouldSplit(const ChLodTile& tile) const {

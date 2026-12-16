@@ -35,7 +35,7 @@ class CH_PLANET_API ChNoiseElevation : public ChElevationSampler {
     /// Noise of the given amplitude (m) with `frequency` lattice cells per degree.
     ChNoiseElevation(double amplitude, double frequency);
 
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
+    virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
 
   private:
     double m_amplitude;

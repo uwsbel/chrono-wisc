@@ -19,7 +19,7 @@
 
 #include "chrono_vsg/utils/ChShapeBuilderVSG.h"
 
-#include "chrono_planet/ChPlanetVisualMesh.h"
+#include "chrono_planet/ChCompaction.h"
 #include "chrono_planet/ChSiteHoles.h"
 #include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/visualization/ChPlanetVisualizationVSG.h"
@@ -62,7 +62,7 @@ class ChPlanetVisualizationVSG::GuiVSG : public vsg3d::ChGuiComponentVSG {
 
 ChPlanetVisualizationVSG::ChPlanetVisualizationVSG(std::shared_ptr<ChPlanetQuadtree> world, const ChSiteFrame& site)
     : m_world(std::move(world)),
-      m_site(site),
+      m_placement(site),
       m_wireframe(false),
       m_wireframe_requested(false),
       m_visible(true),
@@ -117,25 +117,14 @@ void ChPlanetVisualizationVSG::OnBindAssets() {
 }
 
 void ChPlanetVisualizationVSG::OnRender() {
-    // The camera in site coordinates, mapped onto the sphere for the LOD.
-    const ChVector3d cam = m_vsys->GetCameraPosition();
-    double lon, lat;
-    m_site.ToLonLat(cam.x(), cam.y(), lon, lat);
-    const double radius = m_site.GetRadius() + m_site.GetOriginElevation() + cam.z();
-
-    // The view the tiles are drawn in, so that the quadtree's default rule counts this window's pixels
+    // The view the tiles are drawn in, for the rules that count its pixels. A minimized window has no height
     if (m_lod_from_window && m_vsys->GetWindow()) {
-        const double fov = util::deg2rad(m_vsys->GetCameraAngleDeg());
-        const double height = static_cast<double>(m_vsys->GetWindow()->extent2D().height);
-        if (height > 0 && (fov != m_lod_told[0] || height != m_lod_told[1] || m_lod_pixels != m_lod_told[2])) {
-            m_world->SetViewport(fov, static_cast<int>(height), m_lod_pixels);
-            m_lod_told[0] = fov;
-            m_lod_told[1] = height;
-            m_lod_told[2] = m_lod_pixels;
-        }
+        const int height = static_cast<int>(m_vsys->GetWindow()->extent2D().height);
+        if (height > 0)
+            m_world->SetViewport(util::deg2rad(m_vsys->GetCameraAngleDeg()), height);
     }
 
-    m_world->Update(util::pointOnSphere(lon, lat, radius));
+    m_world->Update(m_placement.ToPlanet(m_vsys->GetCameraPosition()));
 
     SyncTiles();
 }
@@ -193,46 +182,43 @@ void ChPlanetVisualizationVSG::SyncTiles() {
     }
 }
 
-std::shared_ptr<ChTriangleMeshConnected> ChPlanetVisualizationVSG::BuildTile(const ChTileMesh& mesh) const {
-    const size_t n = mesh.vertexData.size() / ChTileMesh::kFloatsPerVertex;
-
-    auto trimesh = chrono_types::make_shared<ChTriangleMeshConnected>();
-    ChPlanetVisualMesh::AppendTile(mesh, m_site, *trimesh);
-    // Texture coordinates mark a tile for the ground image, and only that: none unless set below
+std::shared_ptr<ChTriangleMeshConnected> ChPlanetVisualizationVSG::BuildTile(const ChTileMesh& tile) const {
+    const auto trimesh = m_placement.BuildMesh(tile);
+    // Texture coordinates mark a tile for the ground image, and only that
     trimesh->GetCoordsUV().clear();
-    if (!m_coloring) {
-        // Where the ground image covers a tile, a texture coordinate per vertex, held to the image at its edges
-        if (m_image_material) {
-            std::vector<ChVector2d> uvs(n);
-            bool inside = false;
-            for (size_t i = 0; i < n; ++i) {
-                const float* v = &mesh.vertexData[i * ChTileMesh::kFloatsPerVertex];
-                const util::LonLat ll = util::lonLatOf(mesh.centerX + v[0], mesh.centerY + v[1], mesh.centerZ + v[2]);
-                inside = inside || m_image.Contains(ll.lon, ll.lat);
-                uvs[i] = ChVector2d(std::clamp((ll.lon - m_image.min_lon) / (m_image.max_lon - m_image.min_lon), 0.001, 0.999),
-                                    std::clamp((ll.lat - m_image.min_lat) / (m_image.max_lat - m_image.min_lat), 0.001, 0.999));
-            }
-            if (inside && trimesh->GetCoordsVertices().size() == n)
-                trimesh->GetCoordsUV() = std::move(uvs);
-        }
-        CutSiteHoles(*trimesh, m_holes);
+    if (trimesh->GetNumTriangles() == 0)
         return trimesh;
-    }
-
-    // Vertex colors by deformation depth, at this tile's relief spacing so coarse tiles stay plain.
-    const double spacing = m_world->GetSurface()->GetSampleSpacingAtZoom(mesh.level);
-    const ChColor base = m_material->GetDiffuseColor();
-    auto& colors = trimesh->GetCoordsColors();
-    colors.reserve(n);
-    for (size_t i = 0; i < n; ++i) {
-        const float* v = &mesh.vertexData[i * ChTileMesh::kFloatsPerVertex];
-        const util::LonLat ll = util::lonLatOf(mesh.centerX + v[0], mesh.centerY + v[1], mesh.centerZ + v[2]);
-        // The lowering alone: Apply would also pull the ground toward the heights the nodes carry
-        const double depth = -m_deformation->GetDelta(ll.lon, ll.lat, spacing);
-        colors.push_back(depth > 1e-3 ? m_colormap->Get(depth, 0.0, m_color_range) : base);
-    }
+    if (m_coloring)
+        trimesh->GetCoordsColors() = DeformationColors(tile);
+    else if (m_image_material)
+        trimesh->GetCoordsUV() = ImageCoordinates(tile);
     CutSiteHoles(*trimesh, m_holes);
     return trimesh;
+}
+
+std::vector<ChColor> ChPlanetVisualizationVSG::DeformationColors(const ChTileMesh& tile) const {
+    // At this tile's relief spacing, so coarse tiles stay plain
+    const double spacing = m_world->GetSurface()->GetSampleSpacingAtZoom(tile.level);
+    const ChColor base = m_material->GetDiffuseColor();
+    std::vector<ChColor> colors;
+    colors.reserve(tile.vertices.size());
+    for (double depth : GetTileDepths(tile, *m_deformation, spacing))
+        colors.push_back(depth > 1e-3 ? m_colormap->Get(depth, 0.0, m_color_range) : base);
+    return colors;
+}
+
+std::vector<ChVector2d> ChPlanetVisualizationVSG::ImageCoordinates(const ChTileMesh& tile) const {
+    std::vector<ChVector2d> uvs;
+    uvs.reserve(tile.vertices.size());
+    bool inside = false;
+    for (const ChTileVertex& vertex : tile.vertices) {
+        const ChVector3d p = tile.GetPosition(vertex);
+        const util::LonLat ll = util::lonLatOf(p.x(), p.y(), p.z());
+        inside = inside || m_image.Contains(ll.lon, ll.lat);
+        uvs.push_back(ChVector2d(std::clamp((ll.lon - m_image.min_lon) / (m_image.max_lon - m_image.min_lon), 0.001, 0.999),
+                                 std::clamp((ll.lat - m_image.min_lat) / (m_image.max_lat - m_image.min_lat), 0.001, 0.999)));
+    }
+    return inside ? uvs : std::vector<ChVector2d>();
 }
 
 }  // namespace planet

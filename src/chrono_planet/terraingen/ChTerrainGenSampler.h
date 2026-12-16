@@ -68,7 +68,7 @@ class CH_PLANET_API ChTerrainGenSampler : public ChElevationSampler {
     /// The TerrainGen terrain, for what this class does not wrap (its crater and boulder lists, its albedo).
     std::shared_ptr<const terraingen::Terrain> GetTerrain() const { return m_terrain; }
 
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
+    virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
     virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
 
   private:

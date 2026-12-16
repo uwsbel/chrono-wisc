@@ -33,7 +33,7 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// What a criterion is told about a tile and the viewpoint.
+/// What a criterion is told about a tile and the view.
 struct CH_PLANET_API ChLodTile {
     int level = 0;                          ///< zoom: 0 for a root tile
     double center_lon = 0, center_lat = 0;  ///< center (degrees)
@@ -44,14 +44,8 @@ struct CH_PLANET_API ChLodTile {
     double max_elevation = 0;               ///< highest height of its mesh (m)
     double distance = 0;                    ///< from the viewpoint to the nearest point of the tile (m)
     ChVector3d viewpoint;                   ///< planet-centered position of the viewpoint (m)
+    double pixels_per_radian = 0;           ///< resolution of the view at its center (ChPlanetQuadtree::SetViewport)
     double body_radius = 0;                 ///< reference radius of the body (m)
-
-    /// Distance (m) from a planet-centered point to the nearest point of the tile, as `distance` is from the
-    /// viewpoint: for a rule that looks from somewhere else too.
-    double DistanceTo(const ChVector3d& point) const;
-    /// True if the tile and a longitude/latitude rectangle (degrees) overlap. The rectangle may cross the dateline
-    /// (min_lon > max_lon).
-    bool Overlaps(double min_lon, double min_lat, double max_lon, double max_lat) const;
 };
 
 /// Base class for the rule by which a ChPlanetQuadtree refines: whether a tile should split into finer ones, and

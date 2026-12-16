@@ -71,6 +71,7 @@ bool QuadtreeTile::updateLODRec(Node& node, const ChVector3d& cameraM, const Lod
     tile.max_elevation = node.mesh.maxElevation;
     tile.distance = distance;
     tile.viewpoint = cameraM;
+    tile.pixels_per_radian = lod.pixelsPerRadian;
     tile.body_radius = radiusM_;
 
     bool changed = false;

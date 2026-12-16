@@ -12,7 +12,6 @@
 // Authors: bgwitt
 // =============================================================================
 
-#include <algorithm>
 #include <stdexcept>
 
 #include "chrono_planet/filters/ChFilterChain.h"
@@ -26,23 +25,11 @@ ChFilterChain::ChFilterChain(std::vector<std::shared_ptr<ChSurfaceFilter>> filte
 }
 
 void ChFilterChain::AddFilter(std::shared_ptr<ChSurfaceFilter> filter) {
-    InsertFilter(m_filters.size(), std::move(filter));
-}
-
-void ChFilterChain::InsertFilter(size_t index, std::shared_ptr<ChSurfaceFilter> filter) {
     if (!filter)
         throw std::invalid_argument("ChFilterChain: null filter");
     if (filter.get() == this)
         throw std::invalid_argument("ChFilterChain: a chain cannot contain itself");
-    m_filters.insert(m_filters.begin() + std::min(index, m_filters.size()), std::move(filter));
-}
-
-bool ChFilterChain::RemoveFilter(const std::shared_ptr<ChSurfaceFilter>& filter) {
-    const auto it = std::find(m_filters.begin(), m_filters.end(), filter);
-    if (it == m_filters.end())
-        return false;
-    m_filters.erase(it);
-    return true;
+    m_filters.push_back(std::move(filter));
 }
 
 double ChFilterChain::Apply(double lon_deg, double lat_deg, double spacing_deg, double height) const {
@@ -56,27 +43,21 @@ void ChFilterChain::ApplyGrid(const ChGeoGrid& grid, std::vector<double>& height
         f->ApplyGrid(grid, heights);
 }
 
-std::uint64_t ChFilterChain::GetChanges(std::uint64_t since, ChGeoRegion& region) const {
-    std::uint64_t latest = 0;
-    for (const auto& f : m_filters)
-        latest = std::max(latest, f->GetChanges(since, region));
-    return latest;
-}
-
-bool ChFilterChain::IsDynamic() const {
-    for (const auto& f : m_filters)
-        if (f->IsDynamic())
-            return true;
-    return false;
-}
-
 void ChFilterChain::GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const {
     children.insert(children.end(), m_filters.begin(), m_filters.end());
 }
 
-void ChFilterChain::Flatten(std::vector<const ChSurfaceFilter*>& out) const {
-    for (const auto& f : m_filters)
-        f->Flatten(out);
+std::vector<const ChSurfaceFilter*> ChFilterChain::Flatten() const {
+    std::vector<const ChSurfaceFilter*> flat;
+    for (const auto& f : m_filters) {
+        if (const auto* chain = dynamic_cast<const ChFilterChain*>(f.get())) {
+            const auto nested = chain->Flatten();
+            flat.insert(flat.end(), nested.begin(), nested.end());
+        } else {
+            flat.push_back(f.get());
+        }
+    }
+    return flat;
 }
 
 }  // namespace planet

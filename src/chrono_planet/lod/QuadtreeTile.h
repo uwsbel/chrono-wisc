@@ -21,6 +21,7 @@ class ChPlanetSurface;
 struct LodParams {
     const ChLodCriterion* criterion;  // when a tile splits and merges
     double rootWidthM;                // ground width of a root tile (m); a tile at level L is this / 2^L wide
+    double pixelsPerRadian;           // resolution of the view at its center
     double horizonMarginM;            // assumed terrain depth below the camera and the tile for horizon tests (m)
     int minLevel = 0;                 // tiles above the horizon split to at least this level
     int maxLevel = 17;                // tiles never split past this level

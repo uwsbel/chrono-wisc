@@ -33,6 +33,7 @@
 
 #include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/ChSiteFrame.h"
+#include "chrono_planet/ChTilePlacement.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 
@@ -52,15 +53,7 @@ namespace planet {
 class CH_PLANET_API ChPlanetVisualMesh {
   public:
     /// How the tiles are placed in the system's frame.
-    enum class Shape {
-        /// In the site frame's equirectangular coordinates, exactly where physics on the same site has the
-        /// ground. The frame is flat, so this only holds up for the few kilometers around the site it is meant for.
-        SITE,
-        /// At their true positions on the planet, in east-north-up axes at the site origin. Near the origin this
-        /// matches SITE to within d^2 / 2R at a distance d (a millimeter at 60 m on the Moon, 0.3 m at 1 km), and
-        /// farther out it keeps the planet round, for views from altitude or orbit.
-        SPHERE
-    };
+    using Shape = ChTilePlacement::Shape;
 
     /// Add the terrain body to `sys`. `site` maps planet coordinates into the system's frame.
     ChPlanetVisualMesh(ChSystem* sys, std::shared_ptr<ChPlanetQuadtree> world, const ChSiteFrame& site);
@@ -89,14 +82,12 @@ class CH_PLANET_API ChPlanetVisualMesh {
     /// Leave the terrain out of a rectangle of site x/y, cutting the faces that cross its edges, where other ground
     /// takes over, such as a work site modeled on its own. The tiles are rebuilt on the next update.
     void AddHole(const ChSiteRegion& hole);
-    /// Remove every hole. The tiles are rebuilt on the next update.
-    void ClearHoles();
     const std::vector<ChSiteRegion>& GetHoles() const { return m_holes; }
 
     /// Set how the tiles are placed (default: SITE). Applies to tiles built after the call, so set it before
     /// the first update.
-    void SetShape(Shape shape) { m_shape = shape; }
-    Shape GetShape() const { return m_shape; }
+    void SetShape(Shape shape) { m_placement = ChTilePlacement(m_site, shape); }
+    Shape GetShape() const { return m_placement.GetShape(); }
 
     /// Ease tiles in over this much simulation time (s, default: 0.5) when the quadtree splits their parent:
     /// a new tile starts in its parent's shape and blends to its own, so the terrain does not pop as the camera
@@ -115,11 +106,6 @@ class CH_PLANET_API ChPlanetVisualMesh {
     /// Returns true when they were replaced.
     bool Update(const ChVector3d& viewpoint, double time);
 
-    /// Append one tile to a mesh in site coordinates: vertices with normals and UVs, and its triangles
-    /// (grid and skirts) counter-clockwise seen from outside. `morph` blends the vertices from the parent tile's
-    /// shape (0) to the tile's own (1).
-    static void AppendTile(const ChTileMesh& tile, const ChSiteFrame& site, ChTriangleMeshConnected& mesh, double morph = 1.0);
-
     std::shared_ptr<ChBody> GetBody() const { return m_body; }
     std::shared_ptr<ChPlanetQuadtree> GetWorld() const { return m_world; }
     size_t GetNumTiles() const { return m_num_tiles; }
@@ -129,24 +115,14 @@ class CH_PLANET_API ChPlanetVisualMesh {
   private:
     void Rebuild(const ChVector3d& viewpoint_planet, double time);
 
-    /// Split the faces of a tile's mesh along the compaction-depth contour and mark those whose ground has been
-    /// lowered past it with material 1. Returns false, leaving the mesh untouched, if no ground is.
-    bool MarkCompaction(const ChTileMesh& tile, ChTriangleMeshConnected& mesh) const;
-
-    /// Move the vertices and normals of a tile's mesh, built by AppendTile with the same morph, to their SPHERE
-    /// placement.
-    void PlaceOnSphere(const ChTileMesh& tile, ChTriangleMeshConnected& mesh, double morph) const;
-
-    /// Planet-centered position of a point in the system's frame.
-    ChVector3d ToPlanet(const ChVector3d& p) const;
+    /// The visual shape of a tile: placed, with compacted ground marked and the holes cut.
+    std::shared_ptr<ChVisualShapeTriangleMesh> BuildShape(const ChTileMesh& tile, double morph) const;
 
     std::shared_ptr<ChPlanetQuadtree> m_world;
     ChSiteFrame m_site;
+    ChTilePlacement m_placement;
     std::shared_ptr<ChBody> m_body;
     std::shared_ptr<ChVisualMaterial> m_material;
-    Shape m_shape = Shape::SITE;
-    ChVector3d m_origin;                        ///< site origin, planet-centered (m)
-    ChVector3d m_east, m_north, m_up;           ///< east-north-up axes at the site origin
     std::shared_ptr<ChDeformationFilter> m_compaction;              ///< source of the ground lowering, if any
     std::vector<CompactionLevel> m_compaction_levels;              ///< materials of lowered ground, by depth
     std::vector<ChSiteRegion> m_holes;                              ///< rectangles of site x/y left out

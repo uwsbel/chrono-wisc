@@ -92,9 +92,8 @@ TEST(PlanetTerrainGen, MeshCarriesTheSurface) {
         const int divisions = ChLevelOfDetail::GetDivisions(tile->level), side = divisions + 1;
         for (int j = 0; j < side; j += 9)
             for (int i = 0; i < side; i += 9) {
-                const float* v = &tile->vertexData[(static_cast<size_t>(j) * side + i) * ChTileMesh::kFloatsPerVertex];
-                const double drawn = ChVector3d(tile->centerX + v[0], tile->centerY + v[1], tile->centerZ + v[2]).Length() - body.GetRadius();
-                EXPECT_NEAR(drawn, surface->GetElevationAtZoom(lon0 + width * i / divisions, lat0 + height * j / divisions, tile->level), 5e-2);
+                const double drawn = tile->GetPosition(tile->vertices[static_cast<size_t>(j) * side + i]).Length() - body.GetRadius();
+                EXPECT_NEAR(drawn, surface->GetElevation(lon0 + width * i / divisions, lat0 + height * j / divisions, surface->GetSampleSpacingAtZoom(tile->level)), 5e-2);
                 ++checked;
             }
     }
@@ -127,11 +126,11 @@ TEST(PlanetTerrainGen, RocksAndTerrainFile) {
     RegisterTerrainGenTypes();  // again does no harm
     const auto surface = ReadSurfaceJSON(GetChronoDataFile("planet/moon/terraingen.json"));
     EXPECT_EQ(surface->GetBody().GetName(), "Moon");
-    EXPECT_DOUBLE_EQ(surface->GetElevation(30.75, 20.19, 1e-5), *sampler.GetHeight(30.75, 20.19, 1e-5));
+    EXPECT_DOUBLE_EQ(surface->GetElevation(30.75, 20.19, 1e-5), sampler.GetHeight(30.75, 20.19, 1e-5));
 
     // A point's height does not depend on what was asked before it
-    const double first = *sampler.GetHeight(30.7512, 20.1934, 1e-5);
+    const double first = sampler.GetHeight(30.7512, 20.1934, 1e-5);
     for (int k = 0; k < 200; ++k)
         sampler.GetHeight(30.75 + 1e-4 * k, 20.19 - 3e-5 * k, 1e-5);
-    EXPECT_DOUBLE_EQ(*sampler.GetHeight(30.7512, 20.1934, 1e-5), first);
+    EXPECT_DOUBLE_EQ(sampler.GetHeight(30.7512, 20.1934, 1e-5), first);
 }

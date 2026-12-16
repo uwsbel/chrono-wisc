@@ -60,18 +60,16 @@ class CH_PLANET_API ChPlanetQuadtree {
     void Update(const ChVector3d& camera);
 
     /// Set the rule by which tiles split into finer ones and merge back (default: ChScreenSpaceLod, a tile splits
-    /// when the distance between its vertices would cover more than 20 pixels of a 1080-pixel view). See ChLodCriterion for the module's rules and for
-    /// writing one. It takes effect at the next Update. Throws std::invalid_argument if null.
+    /// when the distance between its vertices would cover more than 20 pixels of the view). See ChLodCriterion for
+    /// the module's rules and for writing one. It takes effect at the next Update. Throws std::invalid_argument if null.
     void SetLodCriterion(std::shared_ptr<const ChLodCriterion> criterion);
     std::shared_ptr<const ChLodCriterion> GetLodCriterion() const;
 
-    /// Tell the quadtree the view it is drawn in: the vertical field of view (radians) and the height of the
-    /// viewport (pixels). As long as no rule was set with SetLodCriterion, the default rule is then measured in
-    /// the pixels of that view: a tile splits when its vertices are more than `max_pixels` of them apart. A renderer calls this when its window or camera changes (ChPlanetVisualizationVSG
-    /// does); a rule set by the caller is left alone. Throws std::invalid_argument as ChScreenSpaceLod does.
-    void SetViewport(double fov, int viewport_height, double max_pixels = 20);
-    /// True as long as no rule was set with SetLodCriterion.
-    bool HasDefaultLodCriterion() const;
+    /// Set the view the quadtree is drawn in, for the rules that count pixels: the vertical field of view (radians)
+    /// and the height of the viewport (pixels). Default: 45 degrees and 1080 pixels. A renderer calls this when its
+    /// window or camera changes; ChPlanetVisualizationVSG does. Throws std::invalid_argument on a field of view
+    /// outside (0, pi) or a height that is not positive.
+    void SetViewport(double fov, int viewport_height);
 
     /// Split every tile above the camera's horizon to at least this zoom (quadtree level below the root tiles),
     /// however far the camera is (default: 0). Root tiles have 2 x 2 cells and each zoom doubles that, up to

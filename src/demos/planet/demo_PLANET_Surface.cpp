@@ -113,13 +113,13 @@ int main(int argc, char* argv[]) {
     const double base = base_layer->GetHeight(site_lon, site_lat, 0);
     for (int z = 8; z <= 17; ++z) {
         const double spacing = surface->GetSampleSpacingAtZoom(z);
-        const auto dem = surface->GetDataElevation(site_lon, site_lat, spacing);
+        const double dem = surface->GetDataElevation(site_lon, site_lat, spacing);
         const double craters = crater_layer->GetHeight(site_lon, site_lat, spacing);
         const double beds = rock_layer->GetHeight(site_lon, site_lat, spacing);
         const double rough = roughness_layer->GetHeight(site_lon, site_lat, spacing);
         std::cout << "  zoom " << std::setw(2) << z << ": spacing " << std::setw(9)
                   << spacing * surface->GetBody().GetMetersPerDegree() << " m, DEM " << std::setw(11)
-                  << (dem ? *dem : 0.0) << (dem ? " m" : " m (none: procedural fallback)") << ", base relief "
+                  << (std::isnan(dem) ? 0.0 : dem) << (std::isnan(dem) ? " m (none: procedural fallback)" : " m") << ", base relief "
                   << std::setw(8) << base << " m, craters " << std::setw(8) << craters << " m, rock beds "
                   << std::setw(7) << beds << " m, roughness " << std::setw(7) << rough << " m\n";
     }
@@ -144,7 +144,7 @@ int main(int argc, char* argv[]) {
 
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<double> elev;
-    surface->GetElevationGrid(lon0, lat0, step_lon, step_lat, grid_n, elev);
+    surface->GetElevationGrid(ChGeoGrid{lon0, lat0, step_lon, step_lat, grid_n, surface->GetSampleSpacing()}, elev);
     const double sample_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     std::vector<ChVector3d> nodes(elev.size());

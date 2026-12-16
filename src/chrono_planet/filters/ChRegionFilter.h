@@ -49,8 +49,6 @@ class CH_PLANET_API ChRegionFilter : public ChSurfaceFilter {
 
     virtual double Apply(double lon_deg, double lat_deg, double spacing_deg, double height) const override;
     virtual void ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
-    virtual std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const override;
-    virtual bool IsDynamic() const override { return m_filter->IsDynamic(); }
     virtual void GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const override { children.push_back(m_filter); }
 
   private:

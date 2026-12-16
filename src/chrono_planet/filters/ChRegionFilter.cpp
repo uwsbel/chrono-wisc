@@ -60,22 +60,6 @@ double ChRegionFilter::Apply(double lon_deg, double lat_deg, double spacing_deg,
     return w >= 1 ? filtered : height + w * (filtered - height);
 }
 
-std::uint64_t ChRegionFilter::GetChanges(std::uint64_t since, ChGeoRegion& region) const {
-    // A change of the inner filter only shows inside the rectangle and its feather.
-    ChGeoRegion inner;
-    const std::uint64_t latest = m_filter->GetChanges(since, inner);
-    if (!inner.IsEmpty()) {
-        ChGeoRegion clipped = inner;
-        const double lon0 = m_center_lon - m_half_lon - m_feather, lon1 = m_center_lon + m_half_lon + m_feather;
-        clipped.min_lon = std::max(inner.min_lon, lon0);
-        clipped.max_lon = std::min(inner.max_lon, lon1);
-        clipped.min_lat = std::max(inner.min_lat, m_min_lat - m_feather);
-        clipped.max_lat = std::min(inner.max_lat, m_max_lat + m_feather);
-        region.Include(clipped);
-    }
-    return latest;
-}
-
 void ChRegionFilter::ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
     const int n = grid.n;
     const size_t count = static_cast<size_t>(n) * n;

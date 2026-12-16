@@ -23,7 +23,6 @@ ready-made example of doing exactly that.
 | `ChPlanetSurface` | The terrain: a sampler, a fallback where it has no data, and a filter chain. |
 | `ChElevationSampler` | A sampler: anything that answers height at a longitude and latitude, as sampled at a spacing. |
 | `ChGeoTiffStack` | The usual sampler: GDAL rasters, base rasters with overlays laid over them. |
-| `ChSamplerChain` | Several samplers in order; the first with data answers. |
 | `ChSurfaceFilter` | A filter: maps the height so far at a point to a new height. |
 | `ChFilterChain` | Filters applied in order; itself a filter, so chains nest. |
 | `ChReliefLayer` | Procedural relief (craters, rocks, roughness): a filter that adds height. |
@@ -120,9 +119,8 @@ coordinate system is read as longitude/latitude on the body. A raster whose
 datum radius differs from the body's by more than 1% prints a warning, since
 that usually means data from another body or values in the wrong units.
 
-To combine a GeoTIFF stack with samplers of your own, put them in a
-`ChSamplerChain` and install it with `ChPlanetSurface::SetSampler`: the first
-sampler with data at a point answers.
+To put a GeoTIFF stack over a sampler of your own, install the stack with
+`ChPlanetSurface::SetSampler` and your sampler as the fallback of the next step.
 
 **3. Choose a fallback.** Where the sampler has no data, the surface uses its
 fallback, or 0 m if none is set. `ChNoiseElevation` adds gentle noise so the
@@ -175,9 +173,9 @@ chain->AddFilter(chrono_types::make_shared<ChScaleFilter>(2.0));
 surface->SetFilterChain(chain);
 ~~~
 
-`GetFilterChain()` returns the surface's chain for editing in place
-(`AddFilter`, `InsertFilter`, `RemoveFilter`), and `FindFilter<T>()` finds a
-filter by type, searching nested chains.
+`GetFilterChain()` returns the surface's chain, to append to in place with
+`AddFilter`, and `FindFilter<T>()` finds a filter by type, searching nested
+chains.
 
 Sizes are in meters and kilometers, not degrees, so the same parameters give
 features of the same physical size on any body. Each layer has a `seed` that
@@ -212,27 +210,16 @@ When a tile splits into finer ones, and when those merge back, is decided by a
 |---|---|
 | `ChScreenSpaceLod` | its vertices would be more than a number of pixels apart on screen (the default: 20) |
 | `ChDistanceLod` | the camera comes within a number of tile widths of it |
-| `ChReliefLod` | the relief it holds would cover more than a number of pixels on screen |
-| `ChRegionLod` | it overlaps a longitude/latitude rectangle, down to a level, wherever the camera is |
-| `ChMultiViewLod` | another rule would split it as seen from the camera or from any of several other viewpoints |
-| `ChAnyLod`, `ChAllLod` | any, or all, of several rules would split it |
 
-~~~{.cpp}
-// What the camera needs, and the landing site kept at zoom 14 from wherever it is seen.
-quadtree->SetLodCriterion(chrono_types::make_shared<ChAnyLod>(std::vector<std::shared_ptr<const ChLodCriterion>>{
-    chrono_types::make_shared<ChScreenSpaceLod>(fov, window_height, 20.0),
-    chrono_types::make_shared<ChRegionLod>(30.74, 20.18, 30.76, 20.20, 14)}));
-~~~
-
-The default rule counts pixels of a 1080-pixel-tall view with a 45 degree
-field of view until a renderer says otherwise with
-`ChPlanetQuadtree::SetViewport`. `ChPlanetVisualizationVSG` does, from its
-window and camera, each time they change, so the detail on screen holds when
-the window is resized; `SetLodPixels` on the plugin sets the pixel count, and
-`SetLodFromWindow(false)` stops it. A rule set with `SetLodCriterion` is never
-replaced. Derive from `ChLodCriterion` for a rule of your own: it is told the
+Rules that count pixels count those of the view given with
+`ChPlanetQuadtree::SetViewport`, 1080 pixels tall with a 45 degree field of
+view until it is called. `ChPlanetVisualizationVSG` calls it from its window
+and camera every frame, so the detail on screen holds when the window is
+resized; `SetLodFromWindow(false)` on the plugin stops it. To draw finer or
+coarser ground, set a `ChScreenSpaceLod` with another pixel count.
+Derive from `ChLodCriterion` for a rule of your own: it is told the
 tile's level, extent, vertex spacing, elevation range and distance from the
-viewpoint. Whatever the rule, the quadtree does not refine tiles below the
+viewpoint, and the resolution of the view. Whatever the rule, the quadtree does not refine tiles below the
 camera's horizon, nor past its maximum zoom. Call `Update` with the camera position
 whenever the view should follow it; splits are complete when it returns.
 
@@ -269,8 +256,10 @@ shows. `ChPlanetVisualizationVSG::SetDeformationColoring(ruts, 0.05)` colors
 the drawn terrain by depth, like SCM's sinkage plot, and adds a checkbox for it
 to the plugin's panel.
 
-Any filter can take part: override `ChSurfaceFilter::GetChanges` to report the
-region a change touched. `ChPlanetQuadtree::Invalidate` rebuilds a region on
+A filter of your own can take part: derive it from `ChDynamicFilter` and
+implement `GetChanges` to report the region a change touched. A filter built on
+others must list them in `GetChildren`, which is how the surface finds a
+dynamic one inside it. `ChPlanetQuadtree::Invalidate` rebuilds a region on
 demand for changes made outside the chain.
 
 
@@ -330,7 +319,7 @@ Each folder of `src/chrono_planet` holds one concern:
 | `samplers/` | The sampler interface and generic samplers |
 | `dem/` | GeoTIFF stacks (GDAL stays inside this folder's sources) |
 | `filters/` | The filter interface, filter chains, general filters, deformation |
-| (top level) | The body, site frame, level-of-detail schedule, geographic grid, and the surface |
+| (top level) | The body, site frame, level-of-detail schedule, geographic grid, and the surface; and what renderers share: placing tiles in a site's frame (`ChTilePlacement.h`), marking compacted ground, cutting holes |
 | `procedural/` | Relief layers and their internal field helpers |
 | `geometry/` | Rock shape meshes, for rendering and collision |
 | `lod/` | The quadtree and tile mesh building; `ChPlanetQuadtree.h` and `ChTileMesh.h` are its public face |
@@ -372,16 +361,19 @@ For developers changing this repository, start in `ChPlanetSurface.cpp`:
    after it run again in their original order.
 
 For DEM sampling, `ChGeoTiffStack.cpp` owns source selection, raster
-reconstruction and blending. `GetHeight` samples a one-point grid through
-`GetHeightGrid`, so both use the same reconstruction. Its private `Impl`
-holds GDAL resources; `GeoTIFFLoader` handles reading raster files.
+reconstruction and blending. `GetHeight` and `GetHeightGrid` pick their
+rasters with the same `selectBase` and blend them with the same `layOver`;
+a point goes through `sampleAt`, a grid through the faster two-pass
+`reconstructGrid`, with the same spline and weights, so the two agree to
+rounding. Its private `Impl` holds GDAL resources; `GeoTIFFLoader` handles
+reading raster files.
 `reconstructGrid` follows three steps: `mapToRaster` converts geographic
 coordinates to pixel coordinates, `prepareAxisSamples` prepares the four
 cubic B-spline taps for each axis, and `interpolateHeights` runs horizontal
 and vertical passes. `AxisSamples` groups pixel indices, weights and validity.
 A failed mapping returns `nullopt`; a mapped sample without usable data has
-zero blend weight. Only the final public height grid represents missing data
-as NaN.
+zero blend weight. Only the final public heights represent missing data as NaN
+(`ChElevationSampler::kNoData`).
 
 `TileMeshBuilder` samples mesh heights (`elevationGrid` in
 `lod/TileMeshBuilder.cpp`) before conversion to planet-centered Cartesian
@@ -403,12 +395,12 @@ previously unseen nodes on demand and retains its height cache.
 # Extending the module {#planet_extending}
 
 **Your own sampler.** Derive from `ChElevationSampler` and implement
-`GetHeight(lon, lat, spacing)`, returning `std::nullopt` where you have no data.
+`GetHeight(lon, lat, spacing)`, returning `kNoData` (NaN) where you have no data.
 The spacing is the angle on the body, in degrees, the query samples at: use it to pick among resolutions if you
 hold several, and ignore it otherwise. A sampler never sees a quadtree zoom.
 Override `GetHeightGrid` if you can evaluate a whole grid faster than point by
-point; it marks samples with no data as NaN. Install it with `ChPlanetSurface::SetSampler`, add it to a
-`ChSamplerChain`, or use it as the fallback.
+point; it marks samples with no data the same way. Install it with `ChPlanetSurface::SetSampler`, or
+use it as the fallback.
 
 **Your own filter.** Derive from `ChSurfaceFilter` and implement
 `Apply(lon, lat, spacing, height)`, returning the new height. It must be
@@ -430,8 +422,7 @@ rocks, the module's `ChRockLayer` or a field of your own.
 **Your own rocks.** Derive from `ChRockField` to place rocks your own way, and
 add shapes to a `ChRockShapeLibrary` (start from a copy of
 `ChRockShapeLibrary::GetDefault()`, or from an empty one) to give them meshes of
-your own. Derive from `ChRockEnrichment` to make a `ChRockLayer` rockier where
-you say, and list it in `ChRockLayer::Params::enrichment`.
+your own.
 
 
 # Presets and terrain files {#planet_presets}
@@ -524,7 +515,7 @@ A file names a preset or gives a `"Body"` (name, radius, gravity). With a
 preset, `"Fallback"` and `"Filters"` default to the preset's; giving
 `"Filters"` replaces its chain, and `{"Type": "Preset"}` puts that chain back
 at that place in the list. File paths are relative to the terrain file. The
-module's sampler types are `Rasters`, `Noise`, `Constant` and `Chain`; its
+module's sampler types are `Rasters`, `Noise` and `Constant`; its
 filter types are `Preset`, `Chain`, `Base Relief`, `Craters`, `Rocks`,
 `Roughness`, `Scale`, `Clamp` and `Region`. Each takes the parameters of its
 class under the same names, capitalized and spaced. A misspelled entry or an

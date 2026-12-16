@@ -20,6 +20,7 @@
 // =============================================================================
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
@@ -39,6 +40,7 @@
 #include "chrono_planet/filters/ChScaleFilter.h"
 #include "chrono_planet/filters/ChFunctionFilter.h"
 #include "chrono_planet/filters/ChRegionFilter.h"
+#include "chrono_planet/samplers/ChElevationFunction.h"
 
 using namespace chrono;
 using namespace chrono::planet;
@@ -69,12 +71,6 @@ class OneRock : public ChSurfaceFilter, public ChRockField {
         return {rock};
     }
     virtual double GetMaxRadius() const override { return 1.0; }
-};
-
-// The ground is as rocky as can be everywhere.
-class Everywhere : public ChRockEnrichment {
-  public:
-    virtual double GetEnrichment(double, double) const override { return 1.0; }
 };
 
 std::string WriteFile(const std::string& name, const std::string& text) {
@@ -186,22 +182,23 @@ TEST(PlanetExtension, RockFieldsAndShapes) {
     EXPECT_THROW(ChRockShapeLibrary().GetShape(0), std::out_of_range);
 }
 
-// A reason of one's own for the ground to be rockier raises the rock layer's abundance.
-TEST(PlanetExtension, RockEnrichment) {
+// Rock abundance varies from place to place within the spread asked for, and not at all without one.
+TEST(PlanetExtension, RockCoverageIsPatchy) {
     const ChPlanetBody body = ChMoon().GetBody();
     ChRockLayer::Params params = ChMoon::RockParams();
+    const ChRockLayer even(body, params);
     params.coverage_spread = 4;
     const ChRockLayer patchy(body, params);
-    params.enrichment.push_back(chrono_types::make_shared<Everywhere>());
-    const ChRockLayer enriched(body, params);
-    double richest = 0;
-    for (int k = 0; k < 50; ++k) {
+    double poorest = 1, richest = 0;
+    for (int k = 0; k < 200; ++k) {
         const double lon = 30.0 + 0.01 * k, lat = 20.0 - 0.007 * k;
-        richest = std::max(richest, enriched.GetCoverage(lon, lat));
-        EXPECT_GE(enriched.GetCoverage(lon, lat), patchy.GetCoverage(lon, lat));
-        EXPECT_DOUBLE_EQ(enriched.GetCoverage(lon, lat), enriched.GetCoverage(30.0, 20.0));  // the richest everywhere
+        EXPECT_DOUBLE_EQ(even.GetCoverage(lon, lat), params.coverage);
+        poorest = std::min(poorest, patchy.GetCoverage(lon, lat));
+        richest = std::max(richest, patchy.GetCoverage(lon, lat));
     }
-    EXPECT_NEAR(richest, 0.02 * 4, 1e-12);
+    EXPECT_GE(poorest, params.coverage / 4 - 1e-12);
+    EXPECT_LE(richest, params.coverage * 4 + 1e-12);
+    EXPECT_GT(richest, 4 * poorest);
 }
 
 // Height maps made in memory join a raster stack as files do: an overlay fades into the base at its edges.
@@ -230,15 +227,64 @@ TEST(PlanetExtension, RastersInMemory) {
     stack.AddSource(plateau, plateau_options);
     EXPECT_EQ(stack.GetNumSources(), 2);
 
-    EXPECT_NEAR(stack.GetHeight(11.0, 11.0, 5.0).value(), 100.0, 1e-9);  // well inside the overlay, at any spacing
-    EXPECT_NEAR(stack.GetHeight(40.0, -30.0, 1e-3).value(), 0.0, 1e-9);   // far from it
-    const double ramp = stack.GetHeight(10.05, 11.0, 1e-3).value();       // 5 pixels in from its west edge
+    EXPECT_NEAR(stack.GetHeight(11.0, 11.0, 5.0), 100.0, 1e-9);  // well inside the overlay, at any spacing
+    EXPECT_NEAR(stack.GetHeight(40.0, -30.0, 1e-3), 0.0, 1e-9);   // far from it
+    const double ramp = stack.GetHeight(10.05, 11.0, 1e-3);       // 5 pixels in from its west edge
     EXPECT_GT(ramp, 1.0);
     EXPECT_LT(ramp, 99.0);
 
     ChRasterData wrong = plateau;
     wrong.values.pop_back();
     EXPECT_THROW(stack.AddSource(wrong, plateau_options), std::runtime_error);
+}
+
+// A raster with a bowl in it, n x n pixels, for the sampling tests.
+static ChRasterData Bowl(int n, std::array<double, 6> geo_transform, const std::string& srs = "") {
+    ChRasterData raster;
+    raster.width = raster.height = n;
+    for (int row = 0; row < n; ++row)
+        for (int column = 0; column < n; ++column)
+            raster.values.push_back(0.1 * (column - 0.4 * n) * (column - 0.4 * n) + 0.07 * (row - 0.6 * n) * (row - 0.6 * n));
+    raster.geo_transform = geo_transform;
+    raster.srs = srs;
+    return raster;
+}
+
+// A point of a raster stack is the sample a grid has there: inside an overlay, across its feathered edge, where there
+// is no data, over a projected raster and across the dateline.
+TEST(PlanetExtension, RasterPointsMatchGrids) {
+    const ChPlanetBody body = ChMoon().GetBody();
+    ChGeoTiffStack stack(body);
+    ChGeoTiffSource options;
+    stack.AddSource(Bowl(121, {10.0, 0.05, 0.0, 14.0, 0.0, -0.05}), options);  // 10 to 16 east, 8 to 14 north
+    stack.AddSource(Bowl(81, {179.0, 0.05, 0.0, 2.0, 0.0, -0.05}), options);   // across the dateline
+    options.overlay = true;
+    options.feather_m = 8000;
+    stack.AddSource(Bowl(101, {12.0, 0.01, 0.0, 12.0, 0.0, -0.01}), options);
+    const std::string polar = "+proj=stere +lat_0=90 +lon_0=0 +k=1 +R=1737400 +units=m +no_defs";
+    stack.AddSource(Bowl(101, {-50000.0, 1000.0, 0.0, 50000.0, 0.0, -1000.0}, polar), options);
+
+    int with_data = 0, without = 0;
+    for (const ChGeoGrid& grid : {ChGeoGrid{11.8, 10.8, 0.031, 0.029, 48, 0.03}, ChGeoGrid{9.5, 7.5, 0.17, 0.17, 41, 0.2}, ChGeoGrid{178.7, -2.2, 0.11, 0.1, 43, 0.1},
+                                  ChGeoGrid{-180.9, -1.0, 0.04, 0.04, 40, 0.04}, ChGeoGrid{0.0, 88.2, 3.1, 0.04, 44, 0.04}}) {
+        std::vector<double> heights;
+        stack.GetHeightGrid(grid, heights);
+        for (int j = 0; j < grid.n; ++j)
+            for (int i = 0; i < grid.n; ++i) {
+                const double h = heights[static_cast<size_t>(j) * grid.n + i];
+                const double lon = grid.lon0 + i * grid.step_lon, lat = grid.lat0 + j * grid.step_lat;
+                const double point = stack.GetHeight(lon, lat, grid.spacing);
+                ASSERT_EQ(std::isnan(h), std::isnan(point)) << "at (" << lon << ", " << lat << ")";
+                if (std::isnan(h)) {
+                    ++without;
+                } else {
+                    ++with_data;
+                    EXPECT_NEAR(point, h, 1e-6) << "at (" << lon << ", " << lat << ")";
+                }
+            }
+    }
+    EXPECT_GT(with_data, 3000);
+    EXPECT_GT(without, 500);
 }
 
 // The planets the module ships are presets like any other: each builds a surface with its own body and relief, by
@@ -285,11 +331,10 @@ TEST(PlanetExtension, MarsDesertResearchStation) {
     const auto site = ReadSurfaceJSON(earth.GetDataDir() + "mdrs.json");
     EXPECT_EQ(site->GetBody().GetName(), "Earth");
     const double lon = -110.7919, lat = 38.4064;
-    const auto data = site->GetDataElevation(lon, lat);
-    ASSERT_TRUE(data.has_value());
-    EXPECT_NEAR(*data, 1373.0, 3.0);                           // the model's height at the station
-    EXPECT_NEAR(site->GetElevation(lon, lat), *data, 5.0);     // the filters add meters, not hills
-    EXPECT_FALSE(site->GetDataElevation(lon + 1.0, lat));  // off the model: the level fallback
+    const double data = site->GetDataElevation(lon, lat);
+    EXPECT_NEAR(data, 1373.0, 3.0);                            // the model's height at the station
+    EXPECT_NEAR(site->GetElevation(lon, lat), data, 5.0);     // the filters add meters, not hills
+    EXPECT_TRUE(std::isnan(site->GetDataElevation(lon + 1.0, lat)));  // off the model: the level fallback
     EXPECT_NEAR(site->GetElevation(lon + 1.0, lat), 1389.0, 5.0);
 }
 

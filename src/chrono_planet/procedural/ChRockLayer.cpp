@@ -109,13 +109,7 @@ struct ChRockLayer::Model {
             return 0;
         }
         // The mean of three noises seldom passes 0.4 either way; stretched so the extremes are reached.
-        double n = std::clamp(2.5 * Perlin::onSphere(util::dirFromLonLat(lonDeg, latDeg), patchScale), -1.0, 1.0);
-        if (params.patch_share < 1) {
-            n = -1.0 + params.patch_share * (n + 1.0);
-        }
-        for (const auto& reason : params.enrichment) {
-            n += reason->GetEnrichment(lonDeg, latDeg) * (1.0 - n);
-        }
+        const double n = std::clamp(2.5 * Perlin::onSphere(util::dirFromLonLat(lonDeg, latDeg), patchScale), -1.0, 1.0);
         return std::clamp(static_cast<int>(0.5 * (n + 1.0) * levels), 0, levels - 1);
     }
     int count() const { return static_cast<int>(octaves.size()); }
@@ -180,11 +174,6 @@ ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) {
         throw std::invalid_argument("ChRockLayer: coverage must lie in [0, 1)");
     if (!(params.coverage_spread >= 1) || !(params.patch_size > 0))
         throw std::invalid_argument("ChRockLayer: coverage_spread must be at least 1 and patch_size positive");
-    if (!(params.patch_share >= 0 && params.patch_share <= 1))
-        throw std::invalid_argument("ChRockLayer: patch_share must lie in [0, 1]");
-    for (const auto& reason : params.enrichment)
-        if (!reason)
-            throw std::invalid_argument("ChRockLayer: enrichment holds a null entry");
 
     if (!(params.bed_rise >= 0) || !(params.bed_max_rise >= 0) || !(params.bed_radius >= 1 && params.bed_radius <= 2 * kCellDiams * kReachCells))
         throw std::invalid_argument("ChRockLayer: bed_rise and bed_max_rise must not be negative, and bed_radius lie in [1, 1.5]");

@@ -21,7 +21,7 @@ namespace planet {
 ChNoiseElevation::ChNoiseElevation(double amplitude, double frequency)
     : m_amplitude(amplitude), m_frequency(frequency) {}
 
-std::optional<double> ChNoiseElevation::GetHeight(double lon_deg, double lat_deg, double) const {
+double ChNoiseElevation::GetHeight(double lon_deg, double lat_deg, double) const {
     return m_amplitude * Perlin::noise(static_cast<float>(lat_deg * m_frequency),
                                        static_cast<float>(lon_deg * m_frequency));
 }

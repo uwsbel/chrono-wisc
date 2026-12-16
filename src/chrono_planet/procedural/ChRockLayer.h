@@ -27,7 +27,6 @@
 
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/procedural/ChRockField.h"
-#include "chrono_planet/procedural/ChRockEnrichment.h"
 #include "chrono_planet/procedural/ChReliefLayer.h"
 
 namespace chrono {
@@ -59,14 +58,6 @@ class CH_PLANET_API ChRockLayer : public ChReliefLayer, public ChRockField {
         /// patch_size (m) wide. 1, the default, is the same k everywhere. k is held under 0.5.
         double coverage_spread = 1;
         double patch_size = 200;
-        /// How much of the range from the poorest k to the richest the patches span by themselves, from the poorest
-        /// up: 1, the default, all of it. Less leaves the upper part to the reasons in `enrichment`,
-        /// so the ground away from those is poor in rocks throughout.
-        double patch_share = 1;
-        /// Reasons for the ground to be rockier in places, with patchy cover (coverage_spread over 1): each moves a
-        /// point its share of the way from the k it has so far to the richest, in the order given. The module has
-        /// bedrock showing (ChBedrockEnrichment) and blocks thrown out by craters (ChEjectaEnrichment).
-        std::vector<std::shared_ptr<const ChRockEnrichment>> enrichment;
         /// The bed of regolith a rock sits in, which is the relief this layer adds: a mound `bed_rise` of the rock's
         /// radius tall, at most `bed_max_rise` (m), reaching out to `bed_radius` radii (1 to 1.5) from its center.
         double bed_rise = 0.12;

@@ -94,8 +94,6 @@ class CH_PLANET_API ChPlanetPreset {
     static bool Register(const std::string& name, std::function<std::shared_ptr<ChPlanetPreset>()> create);
     /// A new preset of a registered name, or null if there is none. "Earth", "Mars" and "Moon" are always registered.
     static std::shared_ptr<ChPlanetPreset> Create(const std::string& name);
-    /// The registered names.
-    static std::vector<std::string> GetRegisteredNames();
 
   private:
     std::vector<ChDemEntry> m_dems;

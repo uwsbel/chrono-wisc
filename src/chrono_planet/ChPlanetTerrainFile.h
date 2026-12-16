@@ -100,10 +100,6 @@ class CH_PLANET_API ChPlanetTerrainFactory {
     static std::shared_ptr<ChElevationSampler> CreateSampler(const rapidjson::Value& entry, const Context& context);
     static std::shared_ptr<ChSurfaceFilter> CreateFilter(const rapidjson::Value& entry, const Context& context);
 
-    /// The registered names.
-    static std::vector<std::string> GetSamplerTypes();
-    static std::vector<std::string> GetFilterTypes();
-
     /// For creators: throw std::invalid_argument if an entry is not an object or has a member not in `allowed`
     /// ("Type" is always allowed), so that a misspelled name is reported instead of ignored.
     static void CheckMembers(const rapidjson::Value& entry, const std::string& what, const std::vector<std::string>& allowed);

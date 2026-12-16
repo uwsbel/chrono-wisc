@@ -12,14 +12,12 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// Where the ground is rockier than the rock layer's patches alone make it.
+// One vertex of a terrain tile mesh.
 //
 // =============================================================================
 
-#ifndef CH_ROCK_ENRICHMENT_H
-#define CH_ROCK_ENRICHMENT_H
-
-#include "chrono_planet/ChApiPlanet.h"
+#ifndef CH_TILE_VERTEX_H
+#define CH_TILE_VERTEX_H
 
 namespace chrono {
 namespace planet {
@@ -27,16 +25,16 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// A reason for the ground to be rockier in places, for a ChRockLayer with patchy cover (see
-/// ChRockLayer::Params::enrichment). Derive from this class for a reason of your own: a rock map, a slope, a
-/// geological unit. It must be a pure function of the point, and safe to call from several threads.
-class CH_PLANET_API ChRockEnrichment {
-  public:
-    virtual ~ChRockEnrichment() {}
-
-    /// How much rockier the ground is at a point, from 0 (as its patch) to 1 (the richest the layer has).
-    virtual double GetEnrichment(double lon_deg, double lat_deg) const = 0;
+/// One vertex of a ChTileMesh. Positions are relative to the tile's center (m); slopes are the normal's east and
+/// north components over its up component. The parent's shape at the vertex is what a tile eases in from.
+struct ChTileVertex {
+    float position[3];
+    float slope[2];
+    float uv[2];  ///< over the tile, from its southwest corner
+    float parent_position[3];
+    float parent_slope[2];
 };
+static_assert(sizeof(ChTileVertex) == 12 * sizeof(float), "tile vertices are packed, so a vertex buffer can be uploaded as it is");
 
 /// @} planet_module
 

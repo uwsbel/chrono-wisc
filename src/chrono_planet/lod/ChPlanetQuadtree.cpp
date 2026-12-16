@@ -63,6 +63,11 @@ TileKey rootTileAt(double lonDeg, double latDeg, double tileSizeDeg) {
     return {(x % nLon + nLon) % nLon, std::clamp(y, 0, nLat - 1)};
 }
 
+// Pixels per radian at the center of a view, from its vertical field of view (radians) and height (pixels).
+double pixelsPerRadian(double fov, int viewportHeight) {
+    return 0.5 * viewportHeight / std::tan(0.5 * fov);
+}
+
 // The rectangle a root tile covers.
 TileBounds rootTileBounds(const TileKey& key, double tileSizeDeg) {
     const double half = tileSizeDeg * 0.5;
@@ -80,7 +85,7 @@ struct ChPlanetQuadtree::Impl {
           m_view_range(view_range) {
         // Changes made before the quadtree existed are already in the tiles it builds.
         ChGeoRegion ignored;
-        m_seen_version = m_surface->GetFilterChain()->GetChanges(0, ignored);
+        m_seen_version = m_surface->GetChanges(0, ignored);
     }
 
     void Step(const ChVector3d& camera);
@@ -92,13 +97,13 @@ struct ChPlanetQuadtree::Impl {
     double m_tile_size;       // root tile side, degrees
     int m_view_range;         // ring half-width in tiles at ground level
     std::shared_ptr<const ChLodCriterion> m_criterion = chrono_types::make_shared<ChScreenSpaceLod>();  // when tiles split and merge
-    bool m_criterion_set = false;     // by the caller, with SetLodCriterion
+    double m_pixels_per_radian = pixelsPerRadian(CH_PI_4, 1080);  // of the view, at its center
     int m_min_zoom = 0;               // tiles above the horizon split to at least this zoom
     int m_max_zoom = 17;              // tiles never split past this zoom
 
     LodParams Lod() const {
         const double root_width = util::deg2rad(m_tile_size) * m_radius;
-        return {m_criterion.get(), root_width, kHorizonMarginM, m_min_zoom, m_max_zoom};
+        return {m_criterion.get(), root_width, m_pixels_per_radian, kHorizonMarginM, m_min_zoom, m_max_zoom};
     }
     std::uint64_t m_seen_version = 0;  // latest filter change already in the tiles
     long long m_rebuilt = 0;           // tiles rebuilt for changes
@@ -122,7 +127,7 @@ void ChPlanetQuadtree::Update(const ChVector3d& camera) {
 
 void ChPlanetQuadtree::Impl::PollChanges() {
     ChGeoRegion changed;
-    const std::uint64_t latest = m_surface->GetFilterChain()->GetChanges(m_seen_version, changed);
+    const std::uint64_t latest = m_surface->GetChanges(m_seen_version, changed);
     if (latest > m_seen_version) {
         m_seen_version = latest;
         Invalidate(changed);
@@ -205,16 +210,12 @@ void ChPlanetQuadtree::SetLodCriterion(std::shared_ptr<const ChLodCriterion> cri
     if (!criterion)
         throw std::invalid_argument("ChPlanetQuadtree::SetLodCriterion: null criterion");
     m_impl->m_criterion = std::move(criterion);
-    m_impl->m_criterion_set = true;
 }
 
-void ChPlanetQuadtree::SetViewport(double fov, int viewport_height, double max_pixels) {
-    if (!m_impl->m_criterion_set)
-        m_impl->m_criterion = chrono_types::make_shared<ChScreenSpaceLod>(fov, viewport_height, max_pixels);
-}
-
-bool ChPlanetQuadtree::HasDefaultLodCriterion() const {
-    return !m_impl->m_criterion_set;
+void ChPlanetQuadtree::SetViewport(double fov, int viewport_height) {
+    if (!(fov > 0 && fov < CH_PI) || viewport_height <= 0)
+        throw std::invalid_argument("ChPlanetQuadtree::SetViewport: needs a field of view in (0, pi) and a positive viewport height");
+    m_impl->m_pixels_per_radian = pixelsPerRadian(fov, viewport_height);
 }
 
 std::shared_ptr<const ChLodCriterion> ChPlanetQuadtree::GetLodCriterion() const {
@@ -262,7 +263,7 @@ std::optional<double> ChPlanetQuadtree::GetElevation(double lon_deg, double lat_
     if (!m_impl->m_tiles.count(rootTileAt(lon_deg, lat_deg, m_impl->m_tile_size))) {
         return std::nullopt;
     }
-    return m_impl->m_surface->GetElevationAtZoom(lon_deg, lat_deg, zoom);
+    return m_impl->m_surface->GetElevation(lon_deg, lat_deg, m_impl->m_surface->GetSampleSpacingAtZoom(zoom));
 }
 
 unsigned long long ChPlanetQuadtree::GetMeshSetVersion() const {

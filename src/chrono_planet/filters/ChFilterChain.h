@@ -40,10 +40,6 @@ class CH_PLANET_API ChFilterChain : public ChSurfaceFilter {
 
     /// Append a filter at the end of the chain.
     void AddFilter(std::shared_ptr<ChSurfaceFilter> filter);
-    /// Insert a filter before position `index` (0 is the front; GetNumFilters() appends).
-    void InsertFilter(size_t index, std::shared_ptr<ChSurfaceFilter> filter);
-    /// Remove a filter from this chain (not from nested chains). Returns false if it is not here.
-    bool RemoveFilter(const std::shared_ptr<ChSurfaceFilter>& filter);
     /// Remove every filter.
     void Clear() { m_filters.clear(); }
 
@@ -61,12 +57,10 @@ class CH_PLANET_API ChFilterChain : public ChSurfaceFilter {
 
     virtual double Apply(double lon_deg, double lat_deg, double spacing_deg, double height) const override;
     virtual void ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
-    virtual std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const override;
-    virtual bool IsDynamic() const override;
-
     virtual void GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const override;
+
     /// The filters this chain applies, in order, with nested chains expanded.
-    virtual void Flatten(std::vector<const ChSurfaceFilter*>& out) const override;
+    std::vector<const ChSurfaceFilter*> Flatten() const;
 
   private:
     std::vector<std::shared_ptr<ChSurfaceFilter>> m_filters;

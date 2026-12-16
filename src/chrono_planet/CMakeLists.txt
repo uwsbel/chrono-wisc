@@ -48,6 +48,8 @@ set(Chrono_PLANET_FILES
     ChLevelOfDetail.cpp
     ChPlanetBody.h
     ChPlanetBody.cpp
+    ChCompaction.h
+    ChCompaction.cpp
     ChGroundImage.h
     ChPlanetSurface.h
     ChPlanetSurface.cpp
@@ -58,6 +60,8 @@ set(Chrono_PLANET_FILES
     ChSiteFrame.h
     ChSiteHoles.h
     ChSiteHoles.cpp
+    ChTilePlacement.h
+    ChTilePlacement.cpp
 )
 source_group("" FILES ${Chrono_PLANET_FILES})
 
@@ -75,8 +79,6 @@ set(Chrono_PLANET_SAMPLERS_FILES
     samplers/ChElevationFunction.cpp
     samplers/ChNoiseElevation.h
     samplers/ChNoiseElevation.cpp
-    samplers/ChSamplerChain.h
-    samplers/ChSamplerChain.cpp
 )
 source_group("samplers" FILES ${Chrono_PLANET_SAMPLERS_FILES})
 
@@ -90,26 +92,15 @@ source_group("dem" FILES ${Chrono_PLANET_DEM_FILES})
 
 set(Chrono_PLANET_LOD_FILES
     lod/ChLodCriterion.h
-    lod/ChLodCriterion.cpp
-    lod/ChAllLod.h
-    lod/ChAllLod.cpp
-    lod/ChAnyLod.h
-    lod/ChAnyLod.cpp
     lod/ChDistanceLod.h
     lod/ChDistanceLod.cpp
-    lod/ChMultiViewLod.h
-    lod/ChMultiViewLod.cpp
-    lod/ChRegionLod.h
-    lod/ChRegionLod.cpp
-    lod/ChReliefLod.h
-    lod/ChReliefLod.cpp
     lod/ChScreenSpaceLod.h
     lod/ChScreenSpaceLod.cpp
-    lod/LodChecks.h
     lod/ChPlanetQuadtree.h
     lod/ChPlanetQuadtree.cpp
     lod/ChTileMesh.h
     lod/ChTileMesh.cpp
+    lod/ChTileVertex.h
     lod/QuadtreeTile.h
     lod/QuadtreeTile.cpp
     lod/TileBounds.h
@@ -132,6 +123,8 @@ set(Chrono_PLANET_FILTERS_FILES
     filters/ChRegionFilter.cpp
     filters/ChScaleFilter.h
     filters/ChScaleFilter.cpp
+    filters/ChDynamicFilter.h
+    filters/ChDynamicFilter.cpp
     filters/ChDeformationFilter.h
     filters/ChDeformationFilter.cpp
 )
@@ -148,8 +141,6 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChReliefLayer.cpp
     procedural/ChBaseReliefLayer.h
     procedural/ChBaseReliefLayer.cpp
-    procedural/ChExposureField.h
-    procedural/ChExposureField.cpp
     procedural/ChCraterLayer.h
     procedural/ChCraterLayer.cpp
     procedural/ChSizeFrequency.h
@@ -159,11 +150,6 @@ set(Chrono_PLANET_PROCEDURAL_FILES
     procedural/ChNeukumSizeFrequency.cpp
     procedural/ChMinimumSizeFrequency.h
     procedural/ChMinimumSizeFrequency.cpp
-    procedural/ChRockEnrichment.h
-    procedural/ChBedrockEnrichment.h
-    procedural/ChBedrockEnrichment.cpp
-    procedural/ChEjectaEnrichment.h
-    procedural/ChEjectaEnrichment.cpp
     procedural/ChRockField.h
     procedural/ChRockField.cpp
     procedural/ChRockLayer.h
@@ -312,7 +298,6 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         PATTERN "GeoTIFFLoader.h" EXCLUDE
         PATTERN "FieldGrid.h" EXCLUDE
         PATTERN "SphereLattice.h" EXCLUDE
-        PATTERN "LodChecks.h" EXCLUDE
         PATTERN "QuadtreeTile.h" EXCLUDE
         PATTERN "TileBounds.h" EXCLUDE
         PATTERN "TileMeshBuilder.h" EXCLUDE)

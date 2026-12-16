@@ -13,7 +13,6 @@
 // =============================================================================
 
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 
 #include "terraingen/terraingen.h"
@@ -51,12 +50,9 @@ ChTerrainGenSampler::ChTerrainGenSampler(const ChPlanetBody& body, std::shared_p
 
 ChTerrainGenSampler::~ChTerrainGenSampler() {}
 
-std::optional<double> ChTerrainGenSampler::GetHeight(double lon_deg, double lat_deg, double spacing_deg) const {
+double ChTerrainGenSampler::GetHeight(double lon_deg, double lat_deg, double spacing_deg) const {
     const double spacing = spacing_deg > 0 ? spacing_deg * m_meters_per_degree : m_default_spacing;
-    const float h = m_terrain->HeightAt(lon_deg, lat_deg, spacing);
-    if (std::isnan(h))
-        return std::nullopt;
-    return static_cast<double>(h);
+    return m_terrain->HeightAt(lon_deg, lat_deg, spacing);  // NaN where it has no data, as here
 }
 
 void ChTerrainGenSampler::GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
@@ -79,7 +75,7 @@ void ChTerrainGenSampler::GetHeightGrid(const ChGeoGrid& grid, std::vector<doubl
     for (size_t j = 0; j < n; ++j) {
         const float* row = &values[(n - 1 - j) * n];
         for (size_t i = 0; i < n; ++i)
-            heights[j * n + i] = std::isnan(row[i]) ? std::numeric_limits<double>::quiet_NaN() : static_cast<double>(row[i]);
+            heights[j * n + i] = row[i];
     }
 }
 

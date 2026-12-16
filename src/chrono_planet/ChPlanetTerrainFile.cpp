@@ -31,7 +31,6 @@
 #include "chrono_planet/procedural/ChRoughnessLayer.h"
 #include "chrono_planet/samplers/ChNoiseElevation.h"
 #include "chrono_planet/samplers/ChElevationFunction.h"
-#include "chrono_planet/samplers/ChSamplerChain.h"
 #include "chrono_planet/filters/ChFilterChain.h"
 #include "chrono_planet/filters/ChScaleFilter.h"
 #include "chrono_planet/filters/ChClampFilter.h"
@@ -246,16 +245,6 @@ std::shared_ptr<ChElevationSampler> CreateConstant(const Value& entry, const Con
     return chrono_types::make_shared<ChElevationFunction>([height](double, double) { return height; });
 }
 
-std::shared_ptr<ChElevationSampler> CreateSamplerChain(const Value& entry, const Context& context) {
-    EntryReader reader(entry, "sampler \"Chain\"");
-    const Value& samplers = reader.RequiredList("Samplers");
-    reader.Finish();
-    auto chain = chrono_types::make_shared<ChSamplerChain>();
-    for (const Value& item : samplers.GetArray())
-        chain->AddSampler(ChPlanetTerrainFactory::CreateSampler(item, context));
-    return chain;
-}
-
 // -----------------------------------------------------------------------------
 // The module's filters
 
@@ -351,7 +340,6 @@ std::shared_ptr<ChSurfaceFilter> CreateRocks(const Value& entry, const Context& 
     reader.Optional("Bin Edges", p.bin_edges_m);
     reader.Optional("Coverage Spread", p.coverage_spread);
     reader.Optional("Patch Size", p.patch_size);
-    reader.Optional("Patch Share", p.patch_share);
     reader.Optional("Bed Rise", p.bed_rise);
     reader.Optional("Bed Radius", p.bed_radius);
     reader.Optional("Bed Max Rise", p.bed_max_rise);
@@ -420,7 +408,7 @@ Registry& GetRegistry() {
     static Registry registry;
     static std::once_flag once;
     std::call_once(once, [] {
-        registry.samplers = {{"Rasters", CreateRasters}, {"Noise", CreateNoise}, {"Constant", CreateConstant}, {"Chain", CreateSamplerChain}};
+        registry.samplers = {{"Rasters", CreateRasters}, {"Noise", CreateNoise}, {"Constant", CreateConstant}};
         registry.filters = {{"Preset", CreatePresetChain}, {"Chain", CreateFilterChain}, {"Base Relief", CreateBaseRelief}, {"Craters", CreateCraters}, {"Rocks", CreateRocks},
                             {"Roughness", CreateRoughness}, {"Scale", CreateScale},      {"Clamp", CreateClamp},            {"Region", CreateRegion}};
     });
@@ -481,24 +469,6 @@ std::shared_ptr<ChSurfaceFilter> ChPlanetTerrainFactory::CreateFilter(const rapi
         create = found->second;
     }
     return create(entry, context);
-}
-
-std::vector<std::string> ChPlanetTerrainFactory::GetSamplerTypes() {
-    Registry& registry = GetRegistry();
-    std::lock_guard<std::mutex> lock(registry.mutex);
-    std::vector<std::string> names;
-    for (const auto& item : registry.samplers)
-        names.push_back(item.first);
-    return names;
-}
-
-std::vector<std::string> ChPlanetTerrainFactory::GetFilterTypes() {
-    Registry& registry = GetRegistry();
-    std::lock_guard<std::mutex> lock(registry.mutex);
-    std::vector<std::string> names;
-    for (const auto& item : registry.filters)
-        names.push_back(item.first);
-    return names;
 }
 
 void ChPlanetTerrainFactory::CheckMembers(const rapidjson::Value& entry, const std::string& what, const std::vector<std::string>& allowed) {

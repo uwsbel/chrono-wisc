@@ -1,7 +1,6 @@
 #ifndef CH_PLANET_TILEMESHBUILDER_H
 #define CH_PLANET_TILEMESHBUILDER_H
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -57,19 +56,12 @@ private:
     [[nodiscard]] static std::optional<ParentLattice> sampleParentLattice(const TileBounds& bounds, int level, int divisions, const ChPlanetSurface& surface, std::vector<double>* cache);
     [[nodiscard]] static GeometrySummary summarizeGeometry(const std::vector<double>& positionsM, double sphereRadiusM);
     [[nodiscard]] static double boundingRadiusM(const std::vector<double>& positionsM, const ChVector3d& centerM, double skirtDepthM);
-    [[nodiscard]] static std::vector<float> packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
-                                                         const ChVector3d& centerM, double skirtDepthM);
+    [[nodiscard]] static std::vector<ChTileVertex> packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
+                                                                const ChVector3d& centerM, double skirtDepthM);
 
     // The normal's east/north components divided by its up component.
     struct Slope2 {
         double east, north;
-    };
-    struct VertexSample {
-        ChVector3d positionRelativeM;
-        Slope2 slope;
-        std::array<float, 2> tileUV;
-        ChVector3d parentPositionRelativeM;
-        Slope2 parentSlope;
     };
 
     [[nodiscard]] static std::vector<double> smoothNormals(const std::vector<double>& positionsM, int side);
@@ -80,8 +72,9 @@ private:
     [[nodiscard]] static Slope2 parentSlopeAt(const FineGrid& fine, const std::optional<ParentLattice>& parent, int row, int column);
     [[nodiscard]] static double parentComponentAt(const ParentLattice& parent, const std::vector<double>& samples, int componentsPerSample,
                                                   int row, int column, int component);
-    // Overwrites one vertex in the explicitly supplied packed output buffer.
-    static void writeVertex(std::vector<float>& vertices, size_t vertexIndex, const VertexSample& sample);
+    // The vertex at a fine-grid sample, at the given positions relative to the tile center.
+    [[nodiscard]] static ChTileVertex vertexAt(const FineGrid& fine, size_t sample, const ChVector3d& positionM,
+                                               const ChVector3d& parentPositionM, Slope2 parentSlope);
 
     // Shared read-only surface; every build owns its intermediate data.
     std::shared_ptr<const ChPlanetSurface> surface_;

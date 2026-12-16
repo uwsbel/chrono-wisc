@@ -12,14 +12,15 @@
 // Authors: bgwitt
 // =============================================================================
 
+#include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 
 #include "chrono/core/ChTypes.h"
 
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/core/PlanetMath.h"
+#include "chrono_planet/filters/ChDynamicFilter.h"
 #include "chrono_planet/filters/ChFilterChain.h"
 
 namespace chrono {
@@ -37,35 +38,37 @@ void ChPlanetSurface::SetFilterChain(std::shared_ptr<ChFilterChain> chain) {
 }
 
 double ChPlanetSurface::Fallback(double lon_deg, double lat_deg, double spacing_deg) const {
-    if (!m_fallback)
-        return 0.0;
-    return m_fallback->GetHeight(lon_deg, lat_deg, spacing_deg).value_or(0.0);
+    const double h = m_fallback ? m_fallback->GetHeight(lon_deg, lat_deg, spacing_deg) : ChElevationSampler::kNoData;
+    return std::isnan(h) ? 0.0 : h;
 }
 
-std::optional<double> ChPlanetSurface::GetDataElevation(double lon_deg, double lat_deg, double spacing_deg) const {
-    if (!m_sampler)
-        return std::nullopt;
-    return m_sampler->GetHeight(util::wrapLongitude(lon_deg), lat_deg, spacing_deg);
+double ChPlanetSurface::GetDataElevation(double lon_deg, double lat_deg, double spacing_deg) const {
+    return m_sampler ? m_sampler->GetHeight(util::wrapLongitude(lon_deg), lat_deg, spacing_deg) : ChElevationSampler::kNoData;
 }
 
 double ChPlanetSurface::GetElevation(double lon_deg, double lat_deg, double spacing_deg) const {
     lon_deg = util::wrapLongitude(lon_deg);
     if (!(spacing_deg > 0))
         spacing_deg = GetSampleSpacing();
-    const auto data = GetDataElevation(lon_deg, lat_deg, spacing_deg);
-    const double h = data && !std::isnan(*data) ? *data : Fallback(lon_deg, lat_deg, spacing_deg);
+    double h = GetDataElevation(lon_deg, lat_deg, spacing_deg);
+    if (std::isnan(h))
+        h = Fallback(lon_deg, lat_deg, spacing_deg);
     return m_filters->Apply(lon_deg, lat_deg, spacing_deg, h);
 }
 
 void ChPlanetSurface::SplitFilters(std::vector<const ChSurfaceFilter*>& statics,
                                    std::vector<const ChSurfaceFilter*>& dynamics) const {
-    std::vector<const ChSurfaceFilter*> all;
-    m_filters->Flatten(all);
-    size_t split = 0;
-    while (split < all.size() && !all[split]->IsDynamic())
-        ++split;
-    statics.assign(all.begin(), all.begin() + split);
-    dynamics.assign(all.begin() + split, all.end());
+    const auto all = m_filters->Flatten();
+    const auto split = std::find_if(all.begin(), all.end(), [](const ChSurfaceFilter* f) { return !ChDynamicFilter::FindAll(*f).empty(); });
+    statics.assign(all.begin(), split);
+    dynamics.assign(split, all.end());
+}
+
+std::uint64_t ChPlanetSurface::GetChanges(std::uint64_t since, ChGeoRegion& region) const {
+    std::uint64_t latest = 0;
+    for (const ChDynamicFilter* f : ChDynamicFilter::FindAll(*m_filters))
+        latest = std::max(latest, f->GetChanges(since, region));
+    return latest;
 }
 
 void ChPlanetSurface::ApplyFilters(const std::vector<const ChSurfaceFilter*>& filters,
@@ -103,7 +106,7 @@ void ChPlanetSurface::SampleElevationGrid(const ChGeoGrid& grid, std::vector<dou
     if (m_sampler)
         m_sampler->GetHeightGrid(grid, out);
     else
-        out.assign(static_cast<size_t>(n) * n, std::numeric_limits<double>::quiet_NaN());
+        out.assign(static_cast<size_t>(n) * n, ChElevationSampler::kNoData);
     const double startLon = util::wrapLongitude(grid.lon0);
     for (int j = 0; j < n; ++j)
         for (int i = 0; i < n; ++i) {
@@ -129,19 +132,6 @@ void ChPlanetSurface::ApplyDynamicFilters(const ChGeoGrid& grid, std::vector<dou
     std::vector<const ChSurfaceFilter*> statics, dynamics;
     SplitFilters(statics, dynamics);
     ApplyFilters(dynamics, grid, heights);
-}
-
-double ChPlanetSurface::GetElevation(double lon_deg, double lat_deg) const {
-    return GetElevation(lon_deg, lat_deg, GetSampleSpacing());
-}
-
-void ChPlanetSurface::GetElevationGrid(double lon0,
-                                       double lat0,
-                                       double step_lon,
-                                       double step_lat,
-                                       int n,
-                                       std::vector<double>& out) const {
-    GetElevationGrid(ChGeoGrid{lon0, lat0, step_lon, step_lat, n, GetSampleSpacing()}, out);
 }
 
 std::shared_ptr<ChPlanetSurface> ChPlanetSurface::CreateView(std::shared_ptr<ChSurfaceFilter> extra) const {

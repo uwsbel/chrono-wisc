@@ -12,8 +12,6 @@
 // Authors: bgwitt
 // =============================================================================
 
-#include <atomic>
-
 #include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/filters/ChSurfaceFilter.h"
 
@@ -21,11 +19,6 @@ namespace chrono {
 namespace planet {
 
 ChSurfaceFilter::~ChSurfaceFilter() = default;
-
-std::uint64_t ChSurfaceFilter::NextVersion() {
-    static std::atomic<std::uint64_t> counter{0};
-    return ++counter;
-}
 
 void ChSurfaceFilter::ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
     const int n = grid.n;

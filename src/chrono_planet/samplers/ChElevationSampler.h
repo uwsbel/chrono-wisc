@@ -20,7 +20,7 @@
 #ifndef CH_ELEVATION_SAMPLER_H
 #define CH_ELEVATION_SAMPLER_H
 
-#include <optional>
+#include <limits>
 #include <vector>
 
 #include "chrono_planet/ChApiPlanet.h"
@@ -33,22 +33,25 @@ namespace planet {
 /// @{
 
 /// Base class for elevation samplers: heights in meters above the body's reference sphere.
-/// A source may cover only part of the planet; where it has no data it says so, and the surface
+/// A source may cover only part of the planet; where it has no data it answers NaN (kNoData), and the surface
 /// consults its fallback there. Implementations must be safe to query from several threads at once.
 /// The GeoTIFF stack (ChGeoTiffStack) is the usual implementation; derive from this class to plug in
 /// other formats, analytic terrain, or test data.
 class CH_PLANET_API ChElevationSampler {
   public:
+    /// The height of a point the source has no data for: NaN. Test for it with std::isnan.
+    static constexpr double kNoData = std::numeric_limits<double>::quiet_NaN();
+
     virtual ~ChElevationSampler();
 
     /// Height (m) at a longitude and latitude (degrees), as sampled every `spacing_deg` (an angle on the body, in
     /// degrees): a source that holds the ground at several resolutions answers with the one that suits, and one
-    /// that does not ignores it. Zero or less asks for the finest it has. Return nullopt where the source has no data.
+    /// that does not ignores it. Zero or less asks for the finest it has. Return kNoData where the source has no data.
     /// A sampler knows nothing of quadtree levels: the same spacing gives the same height to physics and to a
     /// renderer, whatever asked.
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const = 0;
+    virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const = 0;
 
-    /// Heights over a grid (n x n, row-major) sampled at grid.spacing, NaN where the source has no data. The grid's
+    /// Heights over a grid (n x n, row-major) sampled at grid.spacing, kNoData where the source has no data. The grid's
     /// longitudes are not wrapped. The default calls GetHeight per sample; override it when grid evaluation is cheaper.
     virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
 };

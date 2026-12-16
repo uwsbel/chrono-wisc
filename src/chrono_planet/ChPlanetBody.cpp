@@ -34,12 +34,5 @@ ChVector3d ChPlanetBody::ToCartesian(double lon_deg, double lat_deg, double heig
     return util::pointOnSphere(lon_deg, lat_deg, m_radius + height);
 }
 
-void ChPlanetBody::ToGeographic(const ChVector3d& pos, double& lon_deg, double& lat_deg, double& height) const {
-    const util::LonLat ll = util::lonLatOf(pos.x(), pos.y(), pos.z());
-    lon_deg = ll.lon;
-    lat_deg = ll.lat;
-    height = pos.Length() - m_radius;
-}
-
 }  // namespace planet
 }  // namespace chrono

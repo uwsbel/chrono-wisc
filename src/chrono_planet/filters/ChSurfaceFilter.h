@@ -20,7 +20,6 @@
 #ifndef CH_SURFACE_FILTER_H
 #define CH_SURFACE_FILTER_H
 
-#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -38,7 +37,8 @@ namespace planet {
 /// (craters, rocks, roughness) is one kind of filter, see ChReliefLayer; others reshape the terrain.
 ///
 /// Filters must be deterministic and thread-safe, and see only the point, the relief spacing and the
-/// incoming height, so that physics and rendering, which evaluate the chain independently, agree.
+/// incoming height, so that physics and rendering, which evaluate the chain independently, agree. A filter
+/// whose output changes while a simulation runs derives from ChDynamicFilter instead.
 /// `spacing_deg` is the angular resolution being sampled: filters that add detail should fade out
 /// features smaller than a few spacings.
 class CH_PLANET_API ChSurfaceFilter {
@@ -55,24 +55,10 @@ class CH_PLANET_API ChSurfaceFilter {
     /// grid pass is cheaper.
     virtual void ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
 
-    /// Change tracking, for filters whose output varies at run time (see ChDeformationFilter).
-    /// Grow `region` to include everything this filter changed after `since`, and return the version of
-    /// its latest change (0 if it never changed). Versions come from NextVersion(), a counter shared by all
-    /// filters, so one number tracks a whole chain. Static filters, the default, never change.
-    /// Consumers such as ChPlanetQuadtree poll this to rebuild what a change touched.
-    virtual std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const { return 0; }
-
-    /// The next change version, for GetChanges implementations. Thread-safe; never returns 0.
-    static std::uint64_t NextVersion();
-
     /// For a filter built on other filters: add those to `children`. A search for a filter of some type
-    /// (ChPlanetSurface::FindFilter) looks through them. Default: none.
+    /// (ChPlanetSurface::FindFilter) looks through them, and so does the surface for filters that change at run time
+    /// (ChDynamicFilter). Default: none.
     virtual void GetChildren(std::vector<std::shared_ptr<ChSurfaceFilter>>& children) const {}
-
-    /// The filters whose application, one after the other, equals this filter's. Default: this filter itself. A
-    /// filter that only applies others in sequence, as ChFilterChain does, lists them instead, so that a surface can
-    /// cache everything before the first dynamic one.
-    virtual void Flatten(std::vector<const ChSurfaceFilter*>& out) const { out.push_back(this); }
 
     /// `filter` if it is of type T, else the first filter of that type among those it is built on, searched
     /// depth-first, or null.
@@ -89,11 +75,6 @@ class CH_PLANET_API ChSurfaceFilter {
                 return found;
         return nullptr;
     }
-
-    /// True for filters whose output changes at run time. A surface evaluates everything before its first
-    /// dynamic filter once per tile and caches it, so a change re-runs only the dynamic filter and those
-    /// after it. Filters that override GetChanges should return true.
-    virtual bool IsDynamic() const { return false; }
 };
 
 /// @} planet_module

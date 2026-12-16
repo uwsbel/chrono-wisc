@@ -29,6 +29,10 @@
 #include "chrono_planet/dem/ChGeoTiffStack.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
+#include "chrono_planet/filters/ChScaleFilter.h"
+#include "chrono_planet/filters/ChRegionFilter.h"
+#include "chrono_planet/filters/ChFilterChain.h"
+#include "chrono_planet/filters/ChDynamicFilter.h"
 #include "chrono_planet/geometry/ChRockShape.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
 #include "chrono_planet/procedural/ChCraterLayer.h"
@@ -91,8 +95,11 @@ TEST(PlanetSurface, StaticPlusDynamicIsWhole) {
         deltas.push_back({ChVector2i(i, 0), -0.03});
     ASSERT_EQ(ruts->SetDeltas(deltas), deltas.size());
     const auto drawn = ground->CreateView(ruts);
-    ASSERT_TRUE(drawn->HasDynamicFilters());
-    ASSERT_FALSE(ground->HasDynamicFilters());
+    ChGeoRegion changed, unchanged;
+    EXPECT_GT(drawn->GetChanges(0, changed), 0u);
+    EXPECT_FALSE(changed.IsEmpty());
+    EXPECT_EQ(ground->GetChanges(0, unchanged), 0u);
+    EXPECT_TRUE(unchanged.IsEmpty());
 
     const double step = 0.02 / ground->GetBody().GetMetersPerDegree();
     const ChGeoGrid grid{lon - 16 * step, lat - 16 * step, step, step, 33, step};
@@ -111,6 +118,58 @@ TEST(PlanetSurface, StaticPlusDynamicIsWhole) {
     EXPECT_NEAR(deepest, -0.03, 1e-3);
 }
 
+// A filter that changes at run time is found inside the filters built on it: here a tide, in a region, in a chain.
+TEST(PlanetSurface, DynamicFilterInsideOthers) {
+    class Tide : public ChDynamicFilter {
+      public:
+        void Set(double level) {
+            m_level = level;
+            m_version = NextVersion();
+        }
+        virtual double Apply(double, double, double, double height) const override { return std::max(height, m_level); }
+        virtual std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const override {
+            if (m_version > since) {
+                region.Include(-180, -90);
+                region.Include(180, 90);
+            }
+            return m_version;
+        }
+
+      private:
+        double m_level = -1e9;
+        std::uint64_t m_version = 0;
+    };
+    ChPlanetSurface surface(ChPlanetBody("Ball", 1737400.0));
+    const auto tide = chrono_types::make_shared<Tide>();
+    const auto chain = chrono_types::make_shared<ChFilterChain>();
+    chain->AddFilter(chrono_types::make_shared<ChScaleFilter>(1.0, 3.0));
+    chain->AddFilter(chrono_types::make_shared<ChRegionFilter>(tide, 10.0, 10.0, 11.0, 11.0));
+    surface.AddFilter(chain);
+
+    const ChGeoGrid grid{9.95, 10.4, 0.01, 0.01, 12, 0.01};  // over the region's west edge
+    std::vector<double> fixed, staged, whole;
+    surface.GetStaticElevationGrid(grid, fixed);
+    EXPECT_EQ(fixed, std::vector<double>(fixed.size(), 3.0));
+
+    ChGeoRegion changed;
+    const std::uint64_t before = surface.GetChanges(0, changed);
+    EXPECT_TRUE(changed.IsEmpty());
+    tide->Set(8.0);
+    const std::uint64_t after = surface.GetChanges(before, changed);
+    EXPECT_GT(after, before);
+    EXPECT_FALSE(changed.IsEmpty());
+    ChGeoRegion seen;
+    EXPECT_EQ(surface.GetChanges(after, seen), after);
+    EXPECT_TRUE(seen.IsEmpty());
+
+    staged = fixed;
+    surface.ApplyDynamicFilters(grid, staged);
+    surface.GetElevationGrid(grid, whole);
+    EXPECT_EQ(staged, whole);
+    EXPECT_DOUBLE_EQ(whole.front(), 3.0);
+    EXPECT_DOUBLE_EQ(whole.back(), 8.0);
+}
+
 // A raster laid over a base is read wherever a query meets it, whatever the spacing asked, so a coarse tile and a
 // fine one that meet inside it stand on the same ground.
 TEST(PlanetSurface, DemStackIsOneGroundAtEverySpacing) {
@@ -123,15 +182,13 @@ TEST(PlanetSurface, DemStackIsOneGroundAtEverySpacing) {
     ChPlanetSurface surface(moon.GetBody());
     surface.SetSampler(stack);
     const double lon = 30.75, lat = 20.19;
-    const auto reference = surface.GetDataElevation(lon, lat);
-    ASSERT_TRUE(reference.has_value());
+    const double reference = surface.GetDataElevation(lon, lat);
+    ASSERT_FALSE(std::isnan(reference));
     for (double spacing : {5.0, 0.5, 0.05, 1e-3, 1e-6}) {
-        const auto height = surface.GetDataElevation(lon, lat, spacing);
-        ASSERT_TRUE(height.has_value()) << "spacing " << spacing;
-        EXPECT_DOUBLE_EQ(*height, *reference) << "spacing " << spacing;
+        EXPECT_DOUBLE_EQ(surface.GetDataElevation(lon, lat, spacing), reference) << "spacing " << spacing;
     }
     // Far from the site only the global model answers.
-    EXPECT_TRUE(surface.GetDataElevation(-120.0, -40.0).has_value());
+    EXPECT_FALSE(std::isnan(surface.GetDataElevation(-120.0, -40.0)));
 }
 
 // The level-of-detail schedule only accepts root tiles that cover the body in whole tiles.
@@ -231,10 +288,10 @@ TEST(PlanetSurface, BaseRasterBySpacing) {
     stack.AddSource(level(4.0, 100.0), options);  // 4 degree pixels
     options.path = "fine";
     stack.AddSource(level(0.5, 200.0), options);  // half degree pixels
-    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 8.0).value(), 100.0);   // the coarse one holds all a sampling this coarse shows
-    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 1.0).value(), 200.0);   // only the fine one is fine enough
-    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 0.01).value(), 200.0);  // neither is: the finest
-    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 0.0).value(), 200.0);   // no spacing asked: the finest
+    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 8.0), 100.0);   // the coarse one holds all a sampling this coarse shows
+    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 1.0), 200.0);   // only the fine one is fine enough
+    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 0.01), 200.0);  // neither is: the finest
+    EXPECT_DOUBLE_EQ(stack.GetHeight(10.0, 10.0, 0.0), 200.0);   // no spacing asked: the finest
 }
 
 // The published distributions give the published numbers.

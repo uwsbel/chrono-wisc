@@ -118,7 +118,7 @@ class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
 
     const ChPlanetBody& GetBody() const { return m_body; }
 
-    virtual std::optional<double> GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
+    virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
 
     virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
 

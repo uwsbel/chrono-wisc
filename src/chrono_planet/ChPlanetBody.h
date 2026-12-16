@@ -68,10 +68,6 @@ class CH_PLANET_API ChPlanetBody {
     /// and height above the reference sphere (m). +z is the north pole, +x the prime meridian.
     ChVector3d ToCartesian(double lon_deg, double lat_deg, double height) const;
 
-    /// Longitude, latitude (degrees) and height above the reference sphere (m) of a
-    /// planet-centered Cartesian position.
-    void ToGeographic(const ChVector3d& pos, double& lon_deg, double& lat_deg, double& height) const;
-
   private:
     std::string m_name;
     double m_radius;
