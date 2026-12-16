@@ -27,7 +27,7 @@ ChPlanetBody::ChPlanetBody(const std::string& name, double radius, double surfac
 }
 
 double ChPlanetBody::GetMetersPerDegree() const {
-    return m_radius * CH_PI / 180.0;
+    return util::metersPerDegree(m_radius);
 }
 
 ChVector3d ChPlanetBody::ToCartesian(double lon_deg, double lat_deg, double height) const {

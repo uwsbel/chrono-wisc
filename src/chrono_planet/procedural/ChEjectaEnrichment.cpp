@@ -23,7 +23,7 @@ namespace chrono {
 namespace planet {
 
 ChEjectaEnrichment::ChEjectaEnrichment(const ChPlanetBody& body, std::shared_ptr<const ChCraterLayer> craters, double min_diameter, double reach)
-    : m_craters(std::move(craters)), m_min_diameter(min_diameter), m_reach(reach), m_m_per_deg(body.GetMetersPerDegree() / 1000.0 * 1000.0) {
+    : m_craters(std::move(craters)), m_min_diameter(min_diameter), m_reach(reach), m_m_per_deg(body.GetMetersPerDegree()) {
     if (!m_craters || !(min_diameter > 0) || !(reach > 1))
         throw std::invalid_argument("ChEjectaEnrichment: needs a crater layer, a positive min_diameter and a reach over 1");
 }

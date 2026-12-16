@@ -52,124 +52,206 @@ using Context = ChPlanetTerrainFactory::Context;
     throw std::invalid_argument("Planet terrain file: " + what + ": " + message);
 }
 
-// Overwrite `out` with a member, if the entry has it.
-void Read(const Value& entry, const std::string& what, const char* name, double& out) {
-    if (!entry.HasMember(name))
-        return;
-    if (!entry[name].IsNumber())
-        Fail(what, std::string("\"") + name + "\" must be a number");
-    out = entry[name].GetDouble();
+std::string Quoted(const char* name) {
+    return std::string("\"") + name + "\"";
 }
 
-void Read(const Value& entry, const std::string& what, const char* name, int& out) {
-    if (!entry.HasMember(name))
-        return;
-    if (!entry[name].IsInt())
-        Fail(what, std::string("\"") + name + "\" must be a whole number");
-    out = entry[name].GetInt();
+// Each sets `out` from a value of the file, or returns what the value should have been.
+const char* Convert(const Value& value, double& out) {
+    if (!value.IsNumber())
+        return "a number";
+    out = value.GetDouble();
+    return nullptr;
 }
 
-void Read(const Value& entry, const std::string& what, const char* name, bool& out) {
-    if (!entry.HasMember(name))
-        return;
-    if (!entry[name].IsBool())
-        Fail(what, std::string("\"") + name + "\" must be true or false");
-    out = entry[name].GetBool();
+const char* Convert(const Value& value, int& out) {
+    if (!value.IsInt())
+        return "a whole number";
+    out = value.GetInt();
+    return nullptr;
 }
 
-void Read(const Value& entry, const std::string& what, const char* name, std::string& out) {
-    if (!entry.HasMember(name))
-        return;
-    if (!entry[name].IsString())
-        Fail(what, std::string("\"") + name + "\" must be a string");
-    out = entry[name].GetString();
+const char* Convert(const Value& value, bool& out) {
+    if (!value.IsBool())
+        return "true or false";
+    out = value.GetBool();
+    return nullptr;
 }
 
-void Read(const Value& entry, const std::string& what, const char* name, std::vector<double>& out) {
-    if (!entry.HasMember(name))
-        return;
-    if (!entry[name].IsArray())
-        Fail(what, std::string("\"") + name + "\" must be a list of numbers");
+const char* Convert(const Value& value, std::string& out) {
+    if (!value.IsString())
+        return "a string";
+    out = value.GetString();
+    return nullptr;
+}
+
+const char* Convert(const Value& value, std::vector<double>& out) {
+    if (!value.IsArray())
+        return "a list of numbers";
     out.clear();
-    for (const Value& item : entry[name].GetArray()) {
+    for (const Value& item : value.GetArray()) {
         if (!item.IsNumber())
-            Fail(what, std::string("\"") + name + "\" must be a list of numbers");
+            return "a list of numbers";
         out.push_back(item.GetDouble());
     }
+    return nullptr;
 }
 
-// A member that must be there.
-template <class T>
-T Require(const Value& entry, const std::string& what, const char* name) {
-    if (!entry.HasMember(name))
-        Fail(what, std::string("\"") + name + "\" is missing");
-    T value{};
-    Read(entry, what, name, value);
-    return value;
+// The members of one entry of the file. It keeps the names it is asked for, so that Finish can report a member nobody
+// asked for: a misspelled name is an error, where it would otherwise leave a default in place unnoticed.
+class EntryReader {
+  public:
+    // `what` names the entry in error messages.
+    EntryReader(const Value& entry, const std::string& what) : m_entry(entry), m_what(what) {
+        if (!entry.IsObject())
+            Fail(what, "must be an object");
+    }
+
+    // A member as the file gives it, for the caller to read, or null if the entry has none.
+    const Value* Find(const char* name) {
+        m_asked.push_back(name);
+        const auto member = m_entry.FindMember(name);
+        return member == m_entry.MemberEnd() ? nullptr : &member->value;
+    }
+
+    // Overwrite `out` with a member, if the entry has it. Returns whether it has.
+    template <class T>
+    bool Optional(const char* name, T& out) {
+        const Value* value = Find(name);
+        if (!value)
+            return false;
+        if (const char* expected = Convert(*value, out))
+            Fail(m_what, Quoted(name) + " must be " + expected);
+        return true;
+    }
+
+    // A member that must be there.
+    template <class T>
+    T Required(const char* name) {
+        T value{};
+        if (!Optional(name, value))
+            Fail(m_what, Quoted(name) + " is missing");
+        return value;
+    }
+
+    // A nested entry that must be there, for the caller to read.
+    const Value& RequiredEntry(const char* name) {
+        const Value* value = Find(name);
+        if (!value)
+            Fail(m_what, Quoted(name) + " is missing");
+        return *value;
+    }
+
+    // A list that must be there, for the caller to read.
+    const Value& RequiredList(const char* name) {
+        const Value* value = Find(name);
+        if (!value || !value->IsArray())
+            Fail(m_what, Quoted(name) + " must be a list");
+        return *value;
+    }
+
+    // Members the entry may have that are read elsewhere, or not at all.
+    void Allow(std::initializer_list<const char*> names) { m_asked.insert(m_asked.end(), names.begin(), names.end()); }
+
+    // Call once every member has been asked for: throws for a member that was not.
+    void Finish() const { ChPlanetTerrainFactory::CheckMembers(m_entry, m_what, m_asked); }
+
+    const std::string& What() const { return m_what; }
+
+  private:
+    const Value& m_entry;
+    std::string m_what;
+    std::vector<std::string> m_asked;
+};
+
+// The "Type" of a sampler, filter or distribution entry.
+std::string TypeOf(const Value& entry, const std::string& what) {
+    if (!entry.IsObject() || !entry.HasMember("Type") || !entry["Type"].IsString())
+        Fail(what, "must be an object with a \"Type\"");
+    return entry["Type"].GetString();
 }
 
-const Value& RequireList(const Value& entry, const std::string& what, const char* name) {
-    if (!entry.HasMember(name) || !entry[name].IsArray())
-        Fail(what, std::string("\"") + name + "\" must be a list");
-    return entry[name];
+// -----------------------------------------------------------------------------
+// Paths
+
+// Whether a path is absolute by the rules of POSIX or of Windows, whichever platform this runs on.
+bool IsAbsolutePath(const std::string& path) {
+    return !path.empty() && (path[0] == '/' || path[0] == '\\' || (path.size() > 1 && path[1] == ':'));
+}
+
+// A path a file gives: as given if absolute, else under the directory of the file.
+std::string ResolvePath(const std::string& directory, const std::string& path) {
+    return IsAbsolutePath(path) || directory.empty() ? path : directory + "/" + path;
+}
+
+// The directory of a file, empty for a bare file name.
+std::string DirectoryOf(const std::string& filename) {
+    const size_t slash = filename.find_last_of("/\\");
+    return slash == std::string::npos ? std::string() : filename.substr(0, slash);
 }
 
 // -----------------------------------------------------------------------------
 // The module's samplers
 
 std::shared_ptr<ChElevationSampler> CreateRasters(const Value& entry, const Context& context) {
-    const std::string what = "sampler \"Rasters\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Sources"});
+    EntryReader reader(entry, "sampler \"Rasters\"");
+    const Value& sources = reader.RequiredList("Sources");
+    reader.Finish();
+
     auto stack = chrono_types::make_shared<ChGeoTiffStack>(context.body);
-    for (const Value& item : RequireList(entry, what, "Sources").GetArray()) {
-        ChPlanetTerrainFactory::CheckMembers(item, what + " source",
-                                             {"Dem", "File", "Overlay", "Band", "Scale", "Offset", "Values Are Radii", "Use Band Scale Offset", "No Data",
-                                              "Min Valid", "Feather"});
+    for (const Value& item : sources.GetArray()) {
+        EntryReader source_reader(item, reader.What() + " source");
         ChGeoTiffSource source;
-        if (item.HasMember("Dem")) {
+        std::string dem;
+        if (source_reader.Optional("Dem", dem)) {
             // A model of the preset's catalog, by name; the members below can still adjust it
             if (!context.preset)
-                Fail(what, "\"Dem\" names a model of a preset's catalog, and the file names no preset");
-            const std::string name = Require<std::string>(item, what, "Dem");
-            source = context.preset->GetDemSource(name);
-            if (!context.preset->IsDemAvailable(name))
-                throw std::runtime_error("Planet terrain file: elevation model '" + name + "' (" + context.preset->GetDem(name).description + ") not found at " + source.path);
+                Fail(source_reader.What(), "\"Dem\" names a model of a preset's catalog, and the file names no preset");
+            source = context.preset->GetDemSource(dem);
+            if (!context.preset->IsDemAvailable(dem))
+                throw std::runtime_error("Planet terrain file: elevation model '" + dem + "' (" + context.preset->GetDem(dem).description + ") not found at " + source.path);
+            source_reader.Allow({"File"});
         } else {
-            source.path = context.Resolve(Require<std::string>(item, what, "File"));
+            source.path = context.Resolve(source_reader.Required<std::string>("File"));
         }
-        Read(item, what, "Overlay", source.overlay);
-        Read(item, what, "Band", source.band);
-        Read(item, what, "Scale", source.scale);
-        Read(item, what, "Offset", source.offset);
-        Read(item, what, "Values Are Radii", source.values_are_radii);
-        Read(item, what, "Use Band Scale Offset", source.use_band_scale_offset);
-        if (item.HasMember("No Data"))
-            source.nodata = Require<double>(item, what, "No Data");
-        Read(item, what, "Min Valid", source.min_valid);
-        Read(item, what, "Feather", source.feather_m);
+        source_reader.Optional("Overlay", source.overlay);
+        source_reader.Optional("Band", source.band);
+        source_reader.Optional("Scale", source.scale);
+        source_reader.Optional("Offset", source.offset);
+        source_reader.Optional("Values Are Radii", source.values_are_radii);
+        source_reader.Optional("Use Band Scale Offset", source.use_band_scale_offset);
+        double nodata = 0;
+        if (source_reader.Optional("No Data", nodata))
+            source.nodata = nodata;
+        source_reader.Optional("Min Valid", source.min_valid);
+        source_reader.Optional("Feather", source.feather_m);
+        source_reader.Finish();
         stack->AddSource(source);
     }
     return stack;
 }
 
 std::shared_ptr<ChElevationSampler> CreateNoise(const Value& entry, const Context&) {
-    const std::string what = "sampler \"Noise\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Amplitude", "Frequency"});
-    return chrono_types::make_shared<ChNoiseElevation>(Require<double>(entry, what, "Amplitude"), Require<double>(entry, what, "Frequency"));
+    EntryReader reader(entry, "sampler \"Noise\"");
+    const double amplitude = reader.Required<double>("Amplitude");
+    const double frequency = reader.Required<double>("Frequency");
+    reader.Finish();
+    return chrono_types::make_shared<ChNoiseElevation>(amplitude, frequency);
 }
 
 std::shared_ptr<ChElevationSampler> CreateConstant(const Value& entry, const Context&) {
-    const std::string what = "sampler \"Constant\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Height"});
-    const double height = Require<double>(entry, what, "Height");
+    EntryReader reader(entry, "sampler \"Constant\"");
+    const double height = reader.Required<double>("Height");
+    reader.Finish();
     return chrono_types::make_shared<ChElevationFunction>([height](double, double) { return height; });
 }
 
 std::shared_ptr<ChElevationSampler> CreateSamplerChain(const Value& entry, const Context& context) {
-    const std::string what = "sampler \"Chain\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Samplers"});
+    EntryReader reader(entry, "sampler \"Chain\"");
+    const Value& samplers = reader.RequiredList("Samplers");
+    reader.Finish();
     auto chain = chrono_types::make_shared<ChSamplerChain>();
-    for (const Value& item : RequireList(entry, what, "Samplers").GetArray())
+    for (const Value& item : samplers.GetArray())
         chain->AddSampler(ChPlanetTerrainFactory::CreateSampler(item, context));
     return chain;
 }
@@ -185,141 +267,143 @@ std::shared_ptr<ChFilterChain> CreateChainOf(const Value& list, const Context& c
 }
 
 std::shared_ptr<ChSurfaceFilter> CreatePresetChain(const Value& entry, const Context& context) {
-    ChPlanetTerrainFactory::CheckMembers(entry, "filter \"Preset\"", {});
+    EntryReader reader(entry, "filter \"Preset\"");
+    reader.Finish();
     if (!context.preset)
-        Fail("filter \"Preset\"", "the file names no preset");
+        Fail(reader.What(), "the file names no preset");
     return context.preset->CreateFilterChain();
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateFilterChain(const Value& entry, const Context& context) {
-    const std::string what = "filter \"Chain\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Filters"});
-    return CreateChainOf(RequireList(entry, what, "Filters"), context);
+    EntryReader reader(entry, "filter \"Chain\"");
+    const Value& filters = reader.RequiredList("Filters");
+    reader.Finish();
+    return CreateChainOf(filters, context);
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateBaseRelief(const Value& entry, const Context&) {
-    const std::string what = "filter \"Base Relief\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Frequency", "Amplitude"});
+    EntryReader reader(entry, "filter \"Base Relief\"");
     ChBaseReliefLayer::Params p;
-    Read(entry, what, "Frequency", p.frequency);
-    Read(entry, what, "Amplitude", p.amplitude);
+    reader.Optional("Frequency", p.frequency);
+    reader.Optional("Amplitude", p.amplitude);
+    reader.Finish();
     return chrono_types::make_shared<ChBaseReliefLayer>(p);
 }
 
 // A size-frequency distribution: {"Type": "Power Law", "Coefficient": c, "Slope": b}, {"Type": "Neukum", "Age": Gyr},
 // or {"Type": "Minimum", "Distributions": [two of them]}.
 std::shared_ptr<const ChSizeFrequency> CreateSizeFrequency(const Value& entry) {
-    if (!entry.IsObject() || !entry.HasMember("Type") || !entry["Type"].IsString())
-        Fail("a distribution", "must be an object with a \"Type\"");
-    const std::string type = entry["Type"].GetString();
-    const std::string what = "distribution \"" + type + "\"";
+    const std::string type = TypeOf(entry, "a distribution");
+    EntryReader reader(entry, "distribution \"" + type + "\"");
     if (type == "Power Law") {
-        ChPlanetTerrainFactory::CheckMembers(entry, what, {"Coefficient", "Slope"});
-        return chrono_types::make_shared<ChPowerLawSizeFrequency>(Require<double>(entry, what, "Coefficient"), Require<double>(entry, what, "Slope"));
+        const double coefficient = reader.Required<double>("Coefficient");
+        const double slope = reader.Required<double>("Slope");
+        reader.Finish();
+        return chrono_types::make_shared<ChPowerLawSizeFrequency>(coefficient, slope);
     }
     if (type == "Neukum") {
-        ChPlanetTerrainFactory::CheckMembers(entry, what, {"Age"});
-        return chrono_types::make_shared<ChNeukumSizeFrequency>(Require<double>(entry, what, "Age"));
+        const double age = reader.Required<double>("Age");
+        reader.Finish();
+        return chrono_types::make_shared<ChNeukumSizeFrequency>(age);
     }
     if (type == "Minimum") {
-        ChPlanetTerrainFactory::CheckMembers(entry, what, {"Distributions"});
-        const Value& list = RequireList(entry, what, "Distributions");
+        const Value& list = reader.RequiredList("Distributions");
+        reader.Finish();
         if (list.Size() != 2)
-            Fail(what, "\"Distributions\" must hold two distributions");
+            Fail(reader.What(), "\"Distributions\" must hold two distributions");
         return chrono_types::make_shared<ChMinimumSizeFrequency>(CreateSizeFrequency(list[0]), CreateSizeFrequency(list[1]));
     }
-    Fail(what, "no such type (known: Minimum, Neukum, Power Law)");
+    Fail(reader.What(), "no such type (known: Minimum, Neukum, Power Law)");
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateCraters(const Value& entry, const Context& context) {
-    const std::string what = "filter \"Craters\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what,
-                                         {"Diameters", "Densities", "Distribution", "Complex Diameter", "Simple Depth Ratio", "Simple Rim Ratio", "Complex Depth Coefficient",
-                                          "Complex Depth Exponent", "Complex Rim Coefficient", "Complex Rim Exponent", "Floor Flattening", "Peak Diameter Ratio",
-                                          "Peak Height Ratio", "Shallow Below", "Shallow At", "Shallow Depth Ratio", "Seed"});
+    EntryReader reader(entry, "filter \"Craters\"");
     ChCraterLayer::Params p;
-    Read(entry, what, "Diameters", p.diameters_km);  // km, as the parameters
-    Read(entry, what, "Densities", p.densities);
-    if (entry.HasMember("Distribution"))
-        p.distribution = CreateSizeFrequency(entry["Distribution"]);
-    Read(entry, what, "Complex Diameter", p.complex_diameter_km);
-    Read(entry, what, "Simple Depth Ratio", p.simple_depth_ratio);
-    Read(entry, what, "Simple Rim Ratio", p.simple_rim_ratio);
-    Read(entry, what, "Complex Depth Coefficient", p.complex_depth_coef);
-    Read(entry, what, "Complex Depth Exponent", p.complex_depth_exp);
-    Read(entry, what, "Complex Rim Coefficient", p.complex_rim_coef);
-    Read(entry, what, "Complex Rim Exponent", p.complex_rim_exp);
-    Read(entry, what, "Floor Flattening", p.floor_flattening_km);
-    Read(entry, what, "Peak Diameter Ratio", p.peak_diameter_ratio);
-    Read(entry, what, "Peak Height Ratio", p.peak_height_ratio);
-    Read(entry, what, "Shallow Below", p.shallow_below_km);
-    Read(entry, what, "Shallow At", p.shallow_at_km);
-    Read(entry, what, "Shallow Depth Ratio", p.shallow_depth_ratio);
-    Read(entry, what, "Seed", p.seed);
+    reader.Optional("Diameters", p.diameters_km);  // km, as the parameters
+    reader.Optional("Densities", p.densities);
+    const Value* distribution = reader.Find("Distribution");
+    reader.Optional("Complex Diameter", p.complex_diameter_km);
+    reader.Optional("Simple Depth Ratio", p.simple_depth_ratio);
+    reader.Optional("Simple Rim Ratio", p.simple_rim_ratio);
+    reader.Optional("Complex Depth Coefficient", p.complex_depth_coef);
+    reader.Optional("Complex Depth Exponent", p.complex_depth_exp);
+    reader.Optional("Complex Rim Coefficient", p.complex_rim_coef);
+    reader.Optional("Complex Rim Exponent", p.complex_rim_exp);
+    reader.Optional("Floor Flattening", p.floor_flattening_km);
+    reader.Optional("Peak Diameter Ratio", p.peak_diameter_ratio);
+    reader.Optional("Peak Height Ratio", p.peak_height_ratio);
+    reader.Optional("Shallow Below", p.shallow_below_km);
+    reader.Optional("Shallow At", p.shallow_at_km);
+    reader.Optional("Shallow Depth Ratio", p.shallow_depth_ratio);
+    reader.Optional("Seed", p.seed);
+    reader.Finish();
+    if (distribution)
+        p.distribution = CreateSizeFrequency(*distribution);
     return chrono_types::make_shared<ChCraterLayer>(context.body, p);
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateRocks(const Value& entry, const Context& context) {
-    const std::string what = "filter \"Rocks\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what,
-                                         {"Coverage", "QA", "QB", "Bin Edges", "Coverage Spread", "Patch Size", "Patch Share", "Bed Rise", "Bed Radius", "Bed Max Rise",
-                                          "Min Bury", "Max Tilt", "Seed"});
+    EntryReader reader(entry, "filter \"Rocks\"");
     ChRockLayer::Params p;
-    Read(entry, what, "Coverage", p.coverage);
-    Read(entry, what, "QA", p.qa);
-    Read(entry, what, "QB", p.qb);
-    Read(entry, what, "Bin Edges", p.bin_edges_m);
-    Read(entry, what, "Coverage Spread", p.coverage_spread);
-    Read(entry, what, "Patch Size", p.patch_size);
-    Read(entry, what, "Patch Share", p.patch_share);
-    Read(entry, what, "Bed Rise", p.bed_rise);
-    Read(entry, what, "Bed Radius", p.bed_radius);
-    Read(entry, what, "Bed Max Rise", p.bed_max_rise);
-    Read(entry, what, "Min Bury", p.min_bury);
-    Read(entry, what, "Max Tilt", p.max_tilt);
-    Read(entry, what, "Seed", p.seed);
+    reader.Optional("Coverage", p.coverage);
+    reader.Optional("QA", p.qa);
+    reader.Optional("QB", p.qb);
+    reader.Optional("Bin Edges", p.bin_edges_m);
+    reader.Optional("Coverage Spread", p.coverage_spread);
+    reader.Optional("Patch Size", p.patch_size);
+    reader.Optional("Patch Share", p.patch_share);
+    reader.Optional("Bed Rise", p.bed_rise);
+    reader.Optional("Bed Radius", p.bed_radius);
+    reader.Optional("Bed Max Rise", p.bed_max_rise);
+    reader.Optional("Min Bury", p.min_bury);
+    reader.Optional("Max Tilt", p.max_tilt);
+    reader.Optional("Seed", p.seed);
+    reader.Finish();
     return chrono_types::make_shared<ChRockLayer>(context.body, p);
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateRoughness(const Value& entry, const Context& context) {
-    const std::string what = "filter \"Roughness\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Coarsest Wavelength", "Octaves", "Slope RMS", "Fine Boost", "Clod Below", "Clod Variance Share", "Seed"});
+    EntryReader reader(entry, "filter \"Roughness\"");
     ChRoughnessLayer::Params p;
-    Read(entry, what, "Coarsest Wavelength", p.coarsest_wavelength);
-    Read(entry, what, "Octaves", p.octaves);
-    Read(entry, what, "Slope RMS", p.slope_rms);
-    Read(entry, what, "Fine Boost", p.fine_boost);
-    Read(entry, what, "Clod Below", p.clod_below);
-    Read(entry, what, "Clod Variance Share", p.clod_variance_share);
-    Read(entry, what, "Seed", p.seed);
+    reader.Optional("Coarsest Wavelength", p.coarsest_wavelength);
+    reader.Optional("Octaves", p.octaves);
+    reader.Optional("Slope RMS", p.slope_rms);
+    reader.Optional("Fine Boost", p.fine_boost);
+    reader.Optional("Clod Below", p.clod_below);
+    reader.Optional("Clod Variance Share", p.clod_variance_share);
+    reader.Optional("Seed", p.seed);
+    reader.Finish();
     return chrono_types::make_shared<ChRoughnessLayer>(context.body, p);
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateScale(const Value& entry, const Context&) {
-    const std::string what = "filter \"Scale\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Scale", "Offset"});
+    EntryReader reader(entry, "filter \"Scale\"");
     double scale = 1, offset = 0;
-    Read(entry, what, "Scale", scale);
-    Read(entry, what, "Offset", offset);
+    reader.Optional("Scale", scale);
+    reader.Optional("Offset", offset);
+    reader.Finish();
     return chrono_types::make_shared<ChScaleFilter>(scale, offset);
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateClamp(const Value& entry, const Context&) {
-    const std::string what = "filter \"Clamp\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Min", "Max"});
-    return chrono_types::make_shared<ChClampFilter>(Require<double>(entry, what, "Min"), Require<double>(entry, what, "Max"));
+    EntryReader reader(entry, "filter \"Clamp\"");
+    const double min = reader.Required<double>("Min");
+    const double max = reader.Required<double>("Max");
+    reader.Finish();
+    return chrono_types::make_shared<ChClampFilter>(min, max);
 }
 
 std::shared_ptr<ChSurfaceFilter> CreateRegion(const Value& entry, const Context& context) {
-    const std::string what = "filter \"Region\"";
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"Filter", "Min Longitude", "Min Latitude", "Max Longitude", "Max Latitude", "Feather"});
-    if (!entry.HasMember("Filter"))
-        Fail(what, "\"Filter\" is missing");
+    EntryReader reader(entry, "filter \"Region\"");
+    const Value& filter = reader.RequiredEntry("Filter");
+    const double min_lon = reader.Required<double>("Min Longitude");
+    const double min_lat = reader.Required<double>("Min Latitude");
+    const double max_lon = reader.Required<double>("Max Longitude");
+    const double max_lat = reader.Required<double>("Max Latitude");
     double feather = 0;
-    Read(entry, what, "Feather", feather);
-    return chrono_types::make_shared<ChRegionFilter>(ChPlanetTerrainFactory::CreateFilter(entry["Filter"], context), Require<double>(entry, what, "Min Longitude"),
-                                                     Require<double>(entry, what, "Min Latitude"), Require<double>(entry, what, "Max Longitude"),
-                                                     Require<double>(entry, what, "Max Latitude"), feather);
+    reader.Optional("Feather", feather);
+    reader.Finish();
+    return chrono_types::make_shared<ChRegionFilter>(ChPlanetTerrainFactory::CreateFilter(filter, context), min_lon, min_lat, max_lon, max_lat, feather);
 }
 
 // -----------------------------------------------------------------------------
@@ -343,12 +427,6 @@ Registry& GetRegistry() {
     return registry;
 }
 
-std::string TypeOf(const Value& entry, const std::string& what) {
-    if (!entry.IsObject() || !entry.HasMember("Type") || !entry["Type"].IsString())
-        Fail(what, "must be an object with a \"Type\"");
-    return entry["Type"].GetString();
-}
-
 template <class Map>
 std::string Known(const Map& map) {
     std::string names;
@@ -362,8 +440,7 @@ std::string Known(const Map& map) {
 // -----------------------------------------------------------------------------
 
 std::string ChPlanetTerrainFactory::Context::Resolve(const std::string& path) const {
-    const bool absolute = !path.empty() && (path[0] == '/' || path[0] == '\\' || (path.size() > 1 && path[1] == ':'));
-    return absolute || directory.empty() ? path : directory + "/" + path;
+    return ResolvePath(directory, path);
 }
 
 bool ChPlanetTerrainFactory::RegisterSampler(const std::string& type, SamplerCreator create) {
@@ -440,50 +517,66 @@ std::shared_ptr<ChPlanetSurface> ReadSurfaceJSON(const std::string& filename) {
     rapidjson::Document file;
     ReadFileJSON(filename, file);
     const std::string what = "'" + filename + "'";
-    ChPlanetTerrainFactory::CheckMembers(file, what, {"Name", "Preset", "Body", "Zoom", "Root Tile Size", "Sampler", "Fallback", "Filters", "Imagery"});
+
+    // Every member is asked for before anything is built, so that a misspelled one costs no loading
+    EntryReader reader(file, what);
+    reader.Allow({"Name", "Imagery"});  // a label, and what ReadGroundImageJSON reads
+    std::string preset_name;
+    const bool has_preset = reader.Optional("Preset", preset_name);
+    const Value* body_entry = reader.Find("Body");
+    int zoom = 15;
+    reader.Optional("Zoom", zoom);
+    double root_tile_size = 0;
+    const bool has_root_tile_size = reader.Optional("Root Tile Size", root_tile_size);
+    const Value* sampler = reader.Find("Sampler");
+    const Value* fallback = reader.Find("Fallback");
+    const Value* filters = reader.Find("Filters");
+    reader.Finish();
+    if (filters && !filters->IsArray())
+        Fail(what, "\"Filters\" must be a list");
 
     // The planet: a preset, or a body given in full
     std::shared_ptr<ChPlanetPreset> preset;
-    if (file.HasMember("Preset")) {
-        const std::string name = Require<std::string>(file, what, "Preset");
-        preset = ChPlanetPreset::Create(name);
+    if (has_preset) {
+        preset = ChPlanetPreset::Create(preset_name);
         if (!preset)
-            Fail(what, "no preset named \"" + name + "\" is registered");
-        if (file.HasMember("Body"))
+            Fail(what, "no preset named \"" + preset_name + "\" is registered");
+        if (body_entry)
             Fail(what, "give either \"Preset\" or \"Body\", not both");
-    } else if (!file.HasMember("Body")) {
+    } else if (!body_entry) {
         Fail(what, "needs a \"Preset\" or a \"Body\"");
     }
     auto body = [&]() {
         if (preset)
             return preset->GetBody();
-        const Value& entry = file["Body"];
-        ChPlanetTerrainFactory::CheckMembers(entry, what + " body", {"Name", "Radius", "Gravity", "Geographic SRS"});
+        EntryReader body_reader(*body_entry, what + " body");
+        const std::string name = body_reader.Required<std::string>("Name");
+        const double radius = body_reader.Required<double>("Radius");
         double gravity = 0;
-        Read(entry, what, "Gravity", gravity);
-        ChPlanetBody b(Require<std::string>(entry, what + " body", "Name"), Require<double>(entry, what + " body", "Radius"), gravity);
-        if (entry.HasMember("Geographic SRS"))
-            b.SetGeographicSRS(Require<std::string>(entry, what, "Geographic SRS"));
+        body_reader.Optional("Gravity", gravity);
+        std::string srs;
+        const bool has_srs = body_reader.Optional("Geographic SRS", srs);
+        body_reader.Finish();
+        ChPlanetBody b(name, radius, gravity);
+        if (has_srs)
+            b.SetGeographicSRS(srs);
         return b;
     }();
 
-    const size_t slash = filename.find_last_of("/\\");
-    const Context context{body, preset, slash == std::string::npos ? std::string() : filename.substr(0, slash)};
+    const Context context{body, preset, DirectoryOf(filename)};
 
-    int zoom = 15;
-    Read(file, what, "Zoom", zoom);
     auto surface = chrono_types::make_shared<ChPlanetSurface>(body, zoom);
-    if (file.HasMember("Root Tile Size"))
-        surface->SetLevelOfDetail(ChLevelOfDetail(Require<double>(file, what, "Root Tile Size")));
+    if (has_root_tile_size)
+        surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_size));
 
-    if (file.HasMember("Sampler"))
-        surface->SetSampler(ChPlanetTerrainFactory::CreateSampler(file["Sampler"], context));
-    if (file.HasMember("Fallback"))
-        surface->SetFallback(ChPlanetTerrainFactory::CreateSampler(file["Fallback"], context));
+    if (sampler)
+        surface->SetSampler(ChPlanetTerrainFactory::CreateSampler(*sampler, context));
+    if (fallback)
+        surface->SetFallback(ChPlanetTerrainFactory::CreateSampler(*fallback, context));
     else if (preset)
         surface->SetFallback(preset->CreateFallback());
-    if (file.HasMember("Filters"))
-        surface->SetFilterChain(CreateChainOf(RequireList(file, what, "Filters"), context));
+    if (filters)
+        surface->SetFilterChain(CreateChainOf(*filters, context));
     else if (preset)
         surface->SetFilterChain(preset->CreateFilterChain());
     return surface;
@@ -494,19 +587,16 @@ bool ReadGroundImageJSON(const std::string& filename, ChGroundImage& image) {
     ReadFileJSON(filename, file);
     if (!file.IsObject() || !file.HasMember("Imagery"))
         return false;
-    const std::string what = "'" + filename + "' imagery";
-    const Value& entry = file["Imagery"];
-    ChPlanetTerrainFactory::CheckMembers(entry, what, {"File", "Min Longitude", "Min Latitude", "Max Longitude", "Max Latitude"});
-    const size_t slash = filename.find_last_of("/\\");
-    const Context context{ChPlanetBody("", 1.0), nullptr, slash == std::string::npos ? std::string() : filename.substr(0, slash)};
+    EntryReader reader(file["Imagery"], "'" + filename + "' imagery");
     ChGroundImage read;
-    read.file = context.Resolve(Require<std::string>(entry, what, "File"));
-    read.min_lon = Require<double>(entry, what, "Min Longitude");
-    read.min_lat = Require<double>(entry, what, "Min Latitude");
-    read.max_lon = Require<double>(entry, what, "Max Longitude");
-    read.max_lat = Require<double>(entry, what, "Max Latitude");
+    read.file = ResolvePath(DirectoryOf(filename), reader.Required<std::string>("File"));
+    read.min_lon = reader.Required<double>("Min Longitude");
+    read.min_lat = reader.Required<double>("Min Latitude");
+    read.max_lon = reader.Required<double>("Max Longitude");
+    read.max_lat = reader.Required<double>("Max Latitude");
+    reader.Finish();
     if (!(read.min_lon < read.max_lon) || !(read.min_lat < read.max_lat))
-        Fail(what, "the minimum longitude and latitude must be under the maximum");
+        Fail(reader.What(), "the minimum longitude and latitude must be under the maximum");
     image = read;
     return true;
 }

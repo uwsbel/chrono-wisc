@@ -13,6 +13,8 @@
 #include "chrono/core/ChVector3.h"
 #include "chrono/utils/ChConstants.h"
 
+#include "chrono_planet/core/PlanetMath.h"
+
 namespace chrono {
 namespace planet {
 namespace field {
@@ -104,19 +106,17 @@ class SphereLattice {
     int m_n;
 };
 
-// The longitude and latitude (degrees) of a unit vector, +z north and +x at longitude 0.
+// The longitude and latitude (degrees) of a unit vector, +z north and +x at longitude 0. Unlike util::lonLatOf it takes
+// the vector as already of unit length: dividing by a length a bit off 1 would move every crater and rock by a bit.
 inline void lonLatOfDirection(const ChVector3d& d, double& lonDeg, double& latDeg) {
-    lonDeg = std::atan2(d.y(), d.x()) * 180.0 / CH_PI;
-    latDeg = std::asin(std::clamp(d.z(), -1.0, 1.0)) * 180.0 / CH_PI;
+    lonDeg = util::rad2deg(std::atan2(d.y(), d.x()));
+    latDeg = util::rad2deg(std::asin(std::clamp(d.z(), -1.0, 1.0)));
 }
 
 // A cap that holds a grid of samples: the unit vector of its middle and its radius (radians), from the grid's corners
 // and the middles of its sides.
 inline void capOfBox(double lon0, double lat0, double lon1, double lat1, ChVector3d& center, double& radius) {
-    auto dir = [](double lonDeg, double latDeg) {
-        const double lam = lonDeg * CH_PI / 180.0, phi = std::clamp(latDeg, -90.0, 90.0) * CH_PI / 180.0;
-        return ChVector3d(std::cos(phi) * std::cos(lam), std::cos(phi) * std::sin(lam), std::sin(phi));
-    };
+    auto dir = [](double lonDeg, double latDeg) { return util::dirFromLonLat(lonDeg, std::clamp(latDeg, -90.0, 90.0)); };
     const double lonM = 0.5 * (lon0 + lon1), latM = 0.5 * (lat0 + lat1);
     center = dir(lonM, latM);
     // By the chord to each point, which keeps its precision for a box a hair across where a dot product would not

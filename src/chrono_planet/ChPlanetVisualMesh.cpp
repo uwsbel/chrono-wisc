@@ -329,7 +329,8 @@ void ChPlanetVisualMesh::AppendTile(const ChTileMesh& tile, const ChSiteFrame& s
     // A tile on the far side of the body from the site, across the meridian opposite it, has vertices at both ends of
     // the site's flat map: its triangles would span the whole map, through the site and at the far ground's height.
     // It cannot be drawn in this frame, and is left out.
-    const double across = CH_PI * site.GetRadius() * std::cos(std::min(std::abs(tile.uvMin[1] * 180.0 - 90.0), std::abs((tile.uvMin[1] + tile.uvSize[1]) * 180.0 - 90.0)) * CH_DEG_TO_RAD);
+    const double nearest_lat = std::min(std::abs(tile.uvMin[1] * 180.0 - 90.0), std::abs((tile.uvMin[1] + tile.uvSize[1]) * 180.0 - 90.0));
+    const double across = CH_PI * site.GetRadius() * std::cos(util::deg2rad(nearest_lat));
     if (east - west > 0.5 * across && tile.uvSize[0] < 0.5) {
         vertices.resize(base);
         normals.resize(base);

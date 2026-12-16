@@ -35,7 +35,7 @@ constexpr size_t kMaxLog = 1024;
 ChDeformationFilter::ChDeformationFilter(const ChSiteFrame& site, double spacing)
     : m_site(site),
       m_spacing(spacing),
-      m_meters_per_degree(site.GetRadius() * CH_PI / 180.0),
+      m_meters_per_degree(util::metersPerDegree(site.GetRadius())),
       m_i0(INT_MAX),
       m_j0(INT_MAX),
       m_i1(INT_MIN),

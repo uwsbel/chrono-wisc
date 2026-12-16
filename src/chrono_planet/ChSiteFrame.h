@@ -67,8 +67,9 @@ class CH_PLANET_API ChSiteFrame {
     double GetOriginElevation() const { return m_elev0; } ///< origin elevation (meters)
 
   private:
-    static double Deg2Rad(double d) { return d * (CH_PI / 180.0); }
-    static double Rad2Deg(double r) { return r * (180.0 / CH_PI); }
+    static double Deg2Rad(double d) { return d * CH_DEG_TO_RAD; }
+    static double Rad2Deg(double r) { return r * CH_RAD_TO_DEG; }
+    /// A longitude difference folded into [-180, 180] without rounding it, which matters a few meters from the origin.
     static double WrapDelta(double d) {
         while (d > 180.0)
             d -= 360.0;

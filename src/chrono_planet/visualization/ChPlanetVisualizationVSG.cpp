@@ -125,7 +125,7 @@ void ChPlanetVisualizationVSG::OnRender() {
 
     // The view the tiles are drawn in, so that the quadtree's default rule counts this window's pixels
     if (m_lod_from_window && m_vsys->GetWindow()) {
-        const double fov = m_vsys->GetCameraAngleDeg() * CH_DEG_TO_RAD;
+        const double fov = util::deg2rad(m_vsys->GetCameraAngleDeg());
         const double height = static_cast<double>(m_vsys->GetWindow()->extent2D().height);
         if (height > 0 && (fov != m_lod_told[0] || height != m_lod_told[1] || m_lod_pixels != m_lod_told[2])) {
             m_world->SetViewport(fov, static_cast<int>(height), m_lod_pixels);

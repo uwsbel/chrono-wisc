@@ -15,18 +15,16 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/lod/QuadtreeTile.h"
-#include "chrono_planet/lod/SphericalCoordinates.h"
 #include "chrono_planet/lod/ChScreenSpaceLod.h"
 
 namespace chrono {
 namespace planet {
-
-using Traits = SphericalTraits;
 
 namespace {
 
@@ -37,8 +35,39 @@ constexpr int kMinRingTiles = 2, kMaxRingTiles = 90;
 // Tiles entirely below the camera's horizon are not refined. The horizon is taken on a sphere this far below both
 // the camera and the tile's lowest point, so terrain up to that deep between them cannot wrongly hide a tile.
 constexpr double kHorizonMarginM = 1000.0;
-// Keeps root add/remove events distinct from per-tile mesh changes in GetMeshSetVersion().
-constexpr unsigned long long kRootVersionStride = 1000003ULL;
+
+// A root tile's place in the grid of root tiles: x counted east, wrapping round the body, and y counted north from the
+// south pole.
+struct TileKey {
+    int x, y;
+    bool operator==(const TileKey& other) const { return x == other.x && y == other.y; }
+};
+
+struct TileKeyHash {
+    std::size_t operator()(const TileKey& key) const { return std::hash<int>()(key.x) ^ (std::hash<int>()(key.y) << 1); }
+};
+
+// Root tiles around the equator and from pole to pole. The tile size divides 180 degrees (ChLevelOfDetail).
+int tilesAroundEquator(double tileSizeDeg) {
+    return static_cast<int>(std::round(360.0 / tileSizeDeg));
+}
+int tilesPoleToPole(double tileSizeDeg) {
+    return static_cast<int>(std::round(180.0 / tileSizeDeg));
+}
+
+// The root tile that holds a point.
+TileKey rootTileAt(double lonDeg, double latDeg, double tileSizeDeg) {
+    const int nLon = tilesAroundEquator(tileSizeDeg), nLat = tilesPoleToPole(tileSizeDeg);
+    const int x = static_cast<int>(std::floor(util::wrapLongitude(lonDeg) / tileSizeDeg));
+    const int y = static_cast<int>(std::floor((latDeg + 90.0) / tileSizeDeg));
+    return {(x % nLon + nLon) % nLon, std::clamp(y, 0, nLat - 1)};
+}
+
+// The rectangle a root tile covers.
+TileBounds rootTileBounds(const TileKey& key, double tileSizeDeg) {
+    const double half = tileSizeDeg * 0.5;
+    return {util::wrapLongitude((key.x + 0.5) * tileSizeDeg), (key.y + 0.5) * tileSizeDeg - 90.0, half, half};
+}
 
 }  // namespace
 
@@ -68,18 +97,15 @@ struct ChPlanetQuadtree::Impl {
     int m_max_zoom = 17;              // tiles never split past this zoom
 
     LodParams Lod() const {
-        const double root_width = m_tile_size * CH_PI / 180.0 * m_radius;
-        return {m_criterion.get(), root_width, kHorizonMarginM, m_radius, m_min_zoom, m_max_zoom};
+        const double root_width = util::deg2rad(m_tile_size) * m_radius;
+        return {m_criterion.get(), root_width, kHorizonMarginM, m_min_zoom, m_max_zoom};
     }
     std::uint64_t m_seen_version = 0;  // latest filter change already in the tiles
     long long m_rebuilt = 0;           // tiles rebuilt for changes
     ChVector3d m_camera;      // position at the last Update
-    std::unordered_map<TileKey, std::unique_ptr<QuadtreeTile>> m_tiles;
-    unsigned long long m_root_version = 0;  // bumped when a root tile is added or removed
+    std::unordered_map<TileKey, std::unique_ptr<QuadtreeTile>, TileKeyHash> m_tiles;
+    unsigned long long m_mesh_set_version = 0;  // bumped when the meshes of GetMeshes change
 };
-
-namespace {
-}  // namespace
 
 ChPlanetQuadtree::ChPlanetQuadtree(std::shared_ptr<const ChPlanetSurface> surface, int view_range_tiles) {
     if (!surface)
@@ -110,6 +136,8 @@ int ChPlanetQuadtree::Impl::Invalidate(const ChGeoRegion& region) {
     for (auto& p : m_tiles)
         rebuilt += p.second->invalidate(region.min_lon, region.min_lat, region.max_lon, region.max_lat, region.max_spacing);
     m_rebuilt += rebuilt;
+    if (rebuilt > 0)
+        m_mesh_set_version++;
     return rebuilt;
 }
 
@@ -117,15 +145,16 @@ void ChPlanetQuadtree::Impl::Step(const ChVector3d& camera) {
     m_camera = camera;
 
     const util::LonLat cam = util::lonLatOf(camera.x(), camera.y(), camera.z());
-    const auto [centreX, centreY] = Traits::computeTileIndices({cam.lon, cam.lat}, m_tile_size);
+    const auto [centreX, centreY] = rootTileAt(cam.lon, cam.lat, m_tile_size);
 
     // Widen the active ring with altitude.
     const int extraTiles = static_cast<int>(std::ceil((camera.Length() - m_radius) / kAltitudePerExtraTileM));
     const int range = std::clamp(m_view_range + extraTiles, kMinRingTiles, kMaxRingTiles);
 
-    const int nLon = Traits::tilesAroundEquator(m_tile_size), nLat = Traits::tilesPoleToPole(m_tile_size);
+    const int nLon = tilesAroundEquator(m_tile_size), nLat = tilesPoleToPole(m_tile_size);
 
-    std::unordered_set<TileKey> needed;
+    bool changed = false;
+    std::unordered_set<TileKey, TileKeyHash> needed;
     for (int dy = -range; dy <= range; ++dy) {
         const int y = centreY + dy;
         if (y < 0 || y >= nLat) {
@@ -142,10 +171,8 @@ void ChPlanetQuadtree::Impl::Step(const ChVector3d& camera) {
             if (m_tiles.count(key)) {
                 continue;
             }
-            const auto [cLon, cLat] = Traits::tileCenterPosition(key, m_tile_size);
-            const double half = m_tile_size * 0.5;
-            m_tiles[key] = std::make_unique<QuadtreeTile>(Spherical::Boundary{cLon, cLat, half, half}, m_surface);
-            m_root_version++;
+            m_tiles[key] = std::make_unique<QuadtreeTile>(rootTileBounds(key, m_tile_size), m_surface);
+            changed = true;
         }
     }
 
@@ -155,14 +182,15 @@ void ChPlanetQuadtree::Impl::Step(const ChVector3d& camera) {
             continue;
         }
         it = m_tiles.erase(it);
-        m_root_version++;
+        changed = true;
     }
 
     const LodParams lod = Lod();
     for (auto& p : m_tiles) {
-        p.second->updateLOD(camera, lod);
+        changed = p.second->updateLOD(camera, lod) || changed;
     }
-
+    if (changed)
+        m_mesh_set_version++;
 }
 
 int ChPlanetQuadtree::Invalidate(const ChGeoRegion& region) {
@@ -224,31 +252,21 @@ std::shared_ptr<const ChPlanetSurface> ChPlanetQuadtree::GetSurface() const {
 std::vector<const ChTileMesh*> ChPlanetQuadtree::GetMeshes() const {
     std::vector<const ChTileMesh*> out;
     for (const auto& p : m_impl->m_tiles) {
-        for (const auto& kv : p.second->getMeshes()) {
-            if (!kv.first->isDivided()) {
-                out.push_back(&kv.second);  // divided nodes keep a hidden mesh
-            }
-        }
+        p.second->appendLeafMeshes(out);
     }
     std::sort(out.begin(), out.end(), [](const ChTileMesh* a, const ChTileMesh* b) { return a->id < b->id; });
     return out;
 }
 
 std::optional<double> ChPlanetQuadtree::GetElevation(double lon_deg, double lat_deg, int zoom) const {
-    const auto [x, y] = Traits::computeTileIndices({lon_deg, lat_deg}, m_impl->m_tile_size);
-    const auto it = m_impl->m_tiles.find(TileKey{x, y});
-    if (it == m_impl->m_tiles.end()) {
+    if (!m_impl->m_tiles.count(rootTileAt(lon_deg, lat_deg, m_impl->m_tile_size))) {
         return std::nullopt;
     }
-    return it->second->getElevation({lon_deg, lat_deg}, zoom);
+    return m_impl->m_surface->GetElevationAtZoom(lon_deg, lat_deg, zoom);
 }
 
 unsigned long long ChPlanetQuadtree::GetMeshSetVersion() const {
-    unsigned long long v = m_impl->m_root_version * kRootVersionStride;
-    for (const auto& p : m_impl->m_tiles) {
-        v += p.second->meshSetVersion();
-    }
-    return v;
+    return m_impl->m_mesh_set_version;
 }
 
 ChVector3d ChPlanetQuadtree::GetCameraPosition() const {

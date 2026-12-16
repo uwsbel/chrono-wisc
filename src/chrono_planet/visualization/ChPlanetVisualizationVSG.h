@@ -58,14 +58,14 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     /// Set the material every tile is drawn with (default: a matte neutral grey).
     void SetMaterial(std::shared_ptr<ChVisualMaterial> material) { m_material = material; }
 
-    /// Draw tiles as wireframe (default: false). Can be toggled at any time; the tiles in the scene are
-    /// rebuilt on the next frame.
     /// Drape an image of the ground over the terrain inside the rectangle it covers (see ChGroundImage): tiles that
     /// reach into it are drawn with the image in place of the material's color, the others as before. One image,
     /// stretched over its whole rectangle, so its detail is the rectangle's width over its pixels: enough from a
     /// distance, soft under the wheels. Call before the first frame. Deformation coloring takes precedence.
     void SetGroundImage(const ChGroundImage& image);
 
+    /// Draw tiles as wireframe (default: false). Can be toggled at any time; the tiles in the scene are
+    /// rebuilt on the next frame.
     void SetWireframe(bool val) { m_wireframe_requested = val; }
     bool GetWireframe() const { return m_wireframe_requested; }
 
@@ -89,8 +89,6 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
         m_holes_changed = true;
     }
 
-    /// Show a small "Planet terrain" panel with a wireframe checkbox and tile counts (default: true).
-    /// Call before attaching the plugin to have it take effect from the first frame.
     /// Set how far apart, in pixels of the window, a tile's vertices may be before the tile splits (default: 20).
     /// Fewer pixels draw finer ground and more tiles. The plugin tells the quadtree the window's height and the
     /// camera's field of view each time they change, so the detail on screen stays the same when the window is
@@ -103,6 +101,8 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     void SetLodFromWindow(bool val) { m_lod_from_window = val; }
     bool GetLodFromWindow() const { return m_lod_from_window; }
 
+    /// Show a small "Planet terrain" panel with a wireframe checkbox and tile counts (default: true).
+    /// Call before attaching the plugin to have it take effect from the first frame.
     void SetShowGui(bool val);
 
     /// Show or hide the terrain.
@@ -121,7 +121,6 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
   private:
     class GuiVSG;
 
-    /// Build a VSG subgraph for one tile mesh, in site coordinates.
     /// The triangle mesh of a tile in site coordinates, with the holes cut and, when coloring, a color per vertex.
     std::shared_ptr<ChTriangleMeshConnected> BuildTile(const ChTileMesh& mesh) const;
 

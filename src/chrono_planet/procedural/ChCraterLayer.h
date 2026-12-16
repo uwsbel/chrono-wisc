@@ -33,15 +33,6 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Impact craters scattered over the body, a pure function of longitude and latitude.
-/// Craters come in size classes. Each class has a jittered grid whose cells are 2.5 class diameters
-/// wide, and a cell holds a crater with the class's density (probability). A crater's diameter
-/// varies within its class and its age varies from fresh (sharp rim, ejecta rays) to subdued.
-/// Depth and rim height follow power laws in diameter, with a simple-to-complex transition above
-/// which floors flatten and central peaks appear (the form of Pike, 1977).
-///
-/// The default parameters describe no craters. See planets/moon for a calibrated lunar set, and use
-/// it as a template for other bodies: the transition diameter scales roughly with 1/gravity.
 /// One crater of the procedural field, deterministic from its grid cell.
 struct CH_PLANET_API ChCraterInstance {
     double lonDeg = 0.0, latDeg = 0.0;  ///< center (degrees)
@@ -52,6 +43,15 @@ struct CH_PLANET_API ChCraterInstance {
     double freshness = 1.0;             ///< how far it keeps its depth and rim: 1 newly made, 0.15 worn down
 };
 
+/// Impact craters scattered over the body, a pure function of longitude and latitude.
+/// Craters come in size classes. Each class has a jittered grid whose cells are 2.5 class diameters
+/// wide, and a cell holds a crater with the class's density (probability). A crater's diameter
+/// varies within its class and its age varies from fresh (sharp rim, ejecta rays) to subdued.
+/// Depth and rim height follow power laws in diameter, with a simple-to-complex transition above
+/// which floors flatten and central peaks appear (the form of Pike, 1977).
+///
+/// The default parameters describe no craters. See planets/moon for a calibrated lunar set, and use
+/// it as a template for other bodies: the transition diameter scales roughly with 1/gravity.
 class CH_PLANET_API ChCraterLayer : public ChReliefLayer {
   public:
     struct Params {

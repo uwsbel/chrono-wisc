@@ -67,19 +67,6 @@ struct CH_PLANET_API ChGeoTiffSource {
                                         ///< its edges and holes. Between 4 and 255 of its pixels
 };
 
-/// Elevation source backed by a stack of rasters: a base under overlays.
-///
-/// The base is the ground itself, usually a whole-body raster. With several, the spacing a query samples at picks
-/// one: the coarsest whose pixels are no larger than that spacing, since it holds all a sampling that coarse can
-/// show, else the finest; so a coarse global model serves distant tiles and a finer one the nearer. A query knows
-/// nothing of quadtree zooms. Over the base every overlay (ChGeoTiffSource::overlay) a query meets is laid, in the order the
-/// overlays were added, coarser first, each fading into what is under it over its own feather
-/// (ChGeoTiffSource::feather_m) at its edges and holes. Which overlays a point gets depends on where it is, not
-/// on the spacing asked, so coarse and fine tiles meet on one ground. A coarse tile over a fine overlay reads that
-/// overlay at the tile's own spacing, without filtering it first.
-///
-/// Where nothing covers a point, the source reports no data. Nodata pixels are never interpolated into heights,
-/// so a base raster with holes reports no data there and the surface's fallback fills them.
 /// An elevation raster held in memory, for data that does not come from a file GDAL opens: a height map computed or
 /// read by your own code. It joins a stack like a file does, with the same blending at its edges and holes.
 struct CH_PLANET_API ChRasterData {
@@ -95,6 +82,19 @@ struct CH_PLANET_API ChRasterData {
     std::optional<double> nodata;  ///< the value that marks pixels without data, if any (NaN always does)
 };
 
+/// Elevation source backed by a stack of rasters: a base under overlays.
+///
+/// The base is the ground itself, usually a whole-body raster. With several, the spacing a query samples at picks
+/// one: the coarsest whose pixels are no larger than that spacing, since it holds all a sampling that coarse can
+/// show, else the finest; so a coarse global model serves distant tiles and a finer one the nearer. A query knows
+/// nothing of quadtree zooms. Over the base every overlay (ChGeoTiffSource::overlay) a query meets is laid, in the order the
+/// overlays were added, coarser first, each fading into what is under it over its own feather
+/// (ChGeoTiffSource::feather_m) at its edges and holes. Which overlays a point gets depends on where it is, not
+/// on the spacing asked, so coarse and fine tiles meet on one ground. A coarse tile over a fine overlay reads that
+/// overlay at the tile's own spacing, without filtering it first.
+///
+/// Where nothing covers a point, the source reports no data. Nodata pixels are never interpolated into heights,
+/// so a base raster with holes reports no data there and the surface's fallback fills them.
 class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
   public:
     /// Construct an empty stack for the given body.

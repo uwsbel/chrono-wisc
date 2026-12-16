@@ -383,9 +383,9 @@ A failed mapping returns `nullopt`; a mapped sample without usable data has
 zero blend weight. Only the final public height grid represents missing data
 as NaN.
 
-`SphericalTraits::elevationGrid` samples mesh heights before
-conversion to planet-centered Cartesian positions, including the optional
-cache of static heights.
+`TileMeshBuilder` samples mesh heights (`elevationGrid` in
+`lod/TileMeshBuilder.cpp`) before conversion to planet-centered Cartesian
+positions, including the optional cache of static heights.
 
 Users linking Chrono from an external project need only the public surface
 and sampler APIs above; the caching and GDAL implementation stay internal.

@@ -17,13 +17,13 @@
 
 #include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/lod/ChLodCriterion.h"
-#include "chrono_planet/lod/SphericalCoordinates.h"
+#include "chrono_planet/lod/TileBounds.h"
 
 namespace chrono {
 namespace planet {
 
 double ChLodTile::DistanceTo(const ChVector3d& point) const {
-    return SphericalTraits::distanceToBounds(Spherical::Boundary{center_lon, center_lat, half_width, half_height}, point, min_elevation, max_elevation, body_radius);
+    return distanceToBounds(TileBounds{center_lon, center_lat, half_width, half_height}, point, min_elevation, max_elevation, body_radius);
 }
 
 bool ChLodTile::Overlaps(double min_lon, double min_lat, double max_lon, double max_lat) const {

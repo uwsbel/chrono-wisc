@@ -3,6 +3,9 @@
 
 // The few helpers the module's sources share, internal to the library: angles and blends, positions on a sphere,
 // and the lattice hash of the procedural fields. Vectors are Chrono's.
+//
+// Every angle conversion inside the library goes through util::deg2rad and util::rad2deg, so that one position has one
+// set of bits wherever it is computed. Installed headers cannot include this file and use Chrono's CH_DEG_TO_RAD.
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +26,11 @@ constexpr double deg2rad(double deg) {
 }
 constexpr double rad2deg(double rad) {
     return rad * 180.0 / CH_PI;
+}
+
+// Meters along a great circle per degree of arc, on a sphere of the given radius. Unparenthesized like deg2rad.
+constexpr double metersPerDegree(double radius) {
+    return radius * CH_PI / 180.0;
 }
 
 // Linear interpolation, unclamped.
@@ -57,6 +65,16 @@ inline double wrapLongitude(double lonDeg) {
         shifted += 360.0;
     }
     return shifted - 180.0;
+}
+
+// Whether two longitude ranges (degrees, each given west to east) share a longitude, on either side of the dateline.
+inline bool longitudesOverlap(double west, double east, double otherWest, double otherEast) {
+    for (double turn : {0.0, 360.0, -360.0}) {
+        if (!(east + turn < otherWest || west + turn > otherEast)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // cos(lat) with a floor, for anything walking a lon/lat grid: the floor caps the polar stretch at 20x.

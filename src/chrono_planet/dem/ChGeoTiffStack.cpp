@@ -211,12 +211,7 @@ bool ChGeoTiffStack::Impl::meets(const Source& source, double minLon, double max
     if (maxLat < source.minLat || minLat > source.maxLat) {
         return false;
     }
-    for (double shift : {0.0, 360.0, -360.0}) {
-        if (!(maxLon + shift < source.minLon || minLon + shift > source.maxLon)) {
-            return true;
-        }
-    }
-    return false;
+    return util::longitudesOverlap(minLon, maxLon, source.minLon, source.maxLon);
 }
 
 void ChGeoTiffStack::Impl::compositeGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
@@ -364,8 +359,9 @@ void ChGeoTiffStack::Impl::addSource(std::shared_ptr<GeoTIFFLoader> ldr, const C
         toLonLat->Transform(4, lon, lat);
     }
 
-    const double pixelMetres = std::abs(gt[1]) * (dsIsGeo ? radiusM_ * CH_PI / 180.0 : 1.0);
-    Source src{ldr, opt.overlay, pixelMetres / (radiusM_ * CH_PI / 180.0),
+    const double metresPerDegree = util::metersPerDegree(radiusM_);
+    const double pixelMetres = std::abs(gt[1]) * (dsIsGeo ? metresPerDegree : 1.0);
+    Source src{ldr, opt.overlay, pixelMetres / metresPerDegree,
                *std::min_element(lon, lon + 4), *std::max_element(lon, lon + 4),
                *std::min_element(lat, lat + 4), *std::max_element(lat, lat + 4),
                dsIsGeo, std::move(toDataset)};

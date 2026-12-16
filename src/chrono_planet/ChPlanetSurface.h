@@ -85,7 +85,6 @@ class CH_PLANET_API ChPlanetSurface {
     void SetSampler(std::shared_ptr<ChElevationSampler> sampler) { m_sampler = sampler; }
     std::shared_ptr<ChElevationSampler> GetSampler() const { return m_sampler; }
 
-
     /// Set the sampler consulted where the main sampler has no data (null: height 0).
     /// It should cover every point; where it has no data either, the height is 0.
     void SetFallback(std::shared_ptr<ChElevationSampler> fallback) { m_fallback = fallback; }
@@ -146,14 +145,13 @@ class CH_PLANET_API ChPlanetSurface {
 
     // --- Queries at any level of detail ---
 
-    /// Height at a point for the given zoom, with relief filtered to `spacing_deg`
-    /// (zero or negative: the mesh spacing at that zoom).
+    /// Height at a point with relief filtered to `spacing_deg` (zero or negative: the physics spacing,
+    /// GetSampleSpacing).
     double GetElevation(double lon_deg, double lat_deg, double spacing_deg) const;
     /// Height at a point as a mesh at the given zoom carries it: GetElevation at that zoom's vertex spacing.
     double GetElevationAtZoom(double lon_deg, double lat_deg, int zoom) const { return GetElevation(lon_deg, lat_deg, GetSampleSpacingAtZoom(zoom)); }
 
-    /// Heights over a grid for the given zoom, relief filtered to grid.spacing. The grid may
-    /// cross the dateline.
+    /// Heights over a grid, relief filtered to grid.spacing. The grid may cross the dateline.
     void GetElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
 
     /// Grid evaluation in two stages, split at the first dynamic filter of the (flattened) chain, see
@@ -166,7 +164,8 @@ class CH_PLANET_API ChPlanetSurface {
     /// True if the filter chain holds a dynamic filter.
     bool HasDynamicFilters() const { return m_filters->IsDynamic(); }
 
-    /// The sampler's height alone at a point and zoom, or nullopt where it has none.
+    /// The sampler's height alone at a point, sampled at `spacing_deg` (zero or negative: the finest it has), or
+    /// nullopt where it has none.
     std::optional<double> GetDataElevation(double lon_deg, double lat_deg, double spacing_deg = 0) const;
 
   private:

@@ -109,17 +109,13 @@ set(Chrono_PLANET_LOD_FILES
     lod/ChPlanetQuadtree.h
     lod/ChPlanetQuadtree.cpp
     lod/ChTileMesh.h
-    lod/CoordinateSystems.h
-    lod/Quadtree.h
-    lod/Quadtree.cpp
+    lod/ChTileMesh.cpp
     lod/QuadtreeTile.h
     lod/QuadtreeTile.cpp
-    lod/SphericalCoordinates.h
-    lod/SphericalCoordinates.cpp
+    lod/TileBounds.h
+    lod/TileBounds.cpp
     lod/TileMeshBuilder.h
     lod/TileMeshBuilder.cpp
-    lod/TileMetadata.h
-    lod/TileMetadata.cpp
 )
 source_group("lod" FILES ${Chrono_PLANET_LOD_FILES})
 
@@ -203,7 +199,6 @@ set_source_files_properties(
     procedural/ChRockLayer.cpp
     procedural/ChRoughnessLayer.cpp
     dem/ChGeoTiffStack.cpp
-    lod/SphericalCoordinates.cpp
     lod/TileMeshBuilder.cpp
     PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang>:-fno-math-errno;-fno-trapping-math>"
 )
@@ -318,12 +313,9 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         PATTERN "FieldGrid.h" EXCLUDE
         PATTERN "SphereLattice.h" EXCLUDE
         PATTERN "LodChecks.h" EXCLUDE
-        PATTERN "CoordinateSystems.h" EXCLUDE
-        PATTERN "Quadtree.h" EXCLUDE
         PATTERN "QuadtreeTile.h" EXCLUDE
-        PATTERN "SphericalCoordinates.h" EXCLUDE
-        PATTERN "TileMeshBuilder.h" EXCLUDE
-        PATTERN "TileMetadata.h" EXCLUDE)
+        PATTERN "TileBounds.h" EXCLUDE
+        PATTERN "TileMeshBuilder.h" EXCLUDE)
 
 # Dependencies on other Chrono components, for the exported ChronoConfig.
 set(DEPENDENCIES_PLANET "" PARENT_SCOPE)

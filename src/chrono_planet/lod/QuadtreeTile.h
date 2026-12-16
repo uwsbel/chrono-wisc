@@ -1,18 +1,16 @@
 #ifndef CH_PLANET_QUADTREE_TILE_H
 #define CH_PLANET_QUADTREE_TILE_H
 
-#include "chrono_planet/ChApiPlanet.h"
-
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <memory>
-#include <unordered_map>
-#include "chrono_planet/core/PlanetMath.h"
+#include <vector>
+
+#include "chrono/core/ChVector3.h"
+
 #include "chrono_planet/lod/ChLodCriterion.h"
-#include "chrono_planet/lod/Quadtree.h"
+#include "chrono_planet/lod/ChTileMesh.h"
+#include "chrono_planet/lod/TileBounds.h"
 #include "chrono_planet/lod/TileMeshBuilder.h"
-#include "chrono_planet/lod/TileMetadata.h"
 
 namespace chrono {
 namespace planet {
@@ -21,77 +19,55 @@ class ChPlanetSurface;
 
 // How the tree refines, shared by every root tile of a quadtree.
 struct LodParams {
-    const ChLodCriterion* criterion;   // when a tile splits and merges
-    double rootWidthM;        // ground width of a root tile (m); a tile at level L is this / 2^L wide
-    double horizonMarginM;    // assumed terrain depth below the camera and the tile for horizon tests (m)
-    double sphereRadiusM;     // body radius (m)
-    int minLevel = 0;         // tiles above the horizon split to at least this level
-    int maxLevel = 17;        // tiles never split past this level
+    const ChLodCriterion* criterion;  // when a tile splits and merges
+    double rootWidthM;                // ground width of a root tile (m); a tile at level L is this / 2^L wide
+    double horizonMarginM;            // assumed terrain depth below the camera and the tile for horizon tests (m)
+    int minLevel = 0;                 // tiles above the horizon split to at least this level
+    int maxLevel = 17;                // tiles never split past this level
 };
 
-// True when the whole tile is certainly below the camera's horizon: past the tangent points on a sphere
-// horizonMarginM below both the camera and the tile's lowest point.
-inline bool belowHorizon(double cameraRadiusM, double tileMinRadiusM, double tileMaxRadiusM, double distanceM,
-                         const LodParams& p) {
-    const double r0 = std::min(cameraRadiusM, tileMinRadiusM) - p.horizonMarginM;
-    if (r0 <= 0) {
-        return false;
-    }
-    const double reach = std::sqrt(std::max(0.0, cameraRadiusM * cameraRadiusM - r0 * r0)) +
-                         std::sqrt(std::max(0.0, tileMaxRadiusM * tileMaxRadiusM - r0 * r0));
-    return distanceM > reach;
-}
-
-// One root tile with its LOD tree, each node's mesh, synchronous child mesh builds.
+// One root tile and the tree of tiles it has split into. Every tile of the tree keeps its mesh, built with the tile,
+// so a split shows its children at once and a merge shows the parent again without a build.
 class QuadtreeTile {
-public:
-    using Boundary = Spherical::Boundary;
-    using Position = Spherical::Position;
-    using Node = QuadTree;
+  public:
+    // Builds the root mesh from the surface.
+    QuadtreeTile(const TileBounds& bounds, std::shared_ptr<const ChPlanetSurface> surface);
 
-    // Builds the root mesh synchronously from the surface.
-    QuadtreeTile(Boundary b, std::shared_ptr<const ChPlanetSurface> surface);
-    ~QuadtreeTile();
-    QuadtreeTile(const QuadtreeTile&) = delete;
-    QuadtreeTile& operator=(const QuadtreeTile&) = delete;
+    // One LOD step for a camera position (meters): splits tiles, building their children, and merges them.
+    // Returns whether the meshes to show changed.
+    bool updateLOD(const ChVector3d& cameraM, const LodParams& lod);
 
-    // One LOD step: split (building children synchronously) or merge at the camera position in meters.
-    void updateLOD(const ChVector3d& cameraM, const LodParams& lod);
-
-    // Every node's mesh, divided nodes included.
-    const std::unordered_map<const Node*, Mesh>& getMeshes() const { return meshes_; }
-
-    // Changes whenever a mesh is added, regenerated or removed.
-    unsigned meshSetVersion() const { return meshSetVersion_; }
-
-    // Rebuilds every node touching the rectangle with spacing below the threshold.
-    // Bounds and spacing are in degrees. Returns the number of nodes rebuilt.
+    // Rebuilds every tile that touches the rectangle and has vertices closer than the spacing (all in degrees).
+    // Returns the number of tiles rebuilt.
     int invalidate(double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg);
 
-    // Ground height at pos as a mesh at zoomLevel would carry it.
-    [[nodiscard]] double getElevation(Position pos, int zoomLevel) const;
+    // Appends the meshes to show: those of the tiles that are not split.
+    void appendLeafMeshes(std::vector<const ChTileMesh*>& out) const;
 
-private:
-    void updateLODRec(Node* node, const ChVector3d& cameraM, const LodParams& lod);
-    // Camera distance to the node's elevation shell, and whether the node is below the camera's horizon.
-    double distanceTo(const Node* node, const ChVector3d& cameraM, bool& hidden, const LodParams& lod) const;
-    int invalidateRec(Node* node, double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg);
-    void buildMesh(Node* node);                                   // ensures the node has a mesh and metadata
-    void rebuildMesh(Node* node);                                 // rebuilds after a change, reusing the node's height cache
-    void storeMesh(Node* node, Mesh m);                           // installs a mesh and its metadata
-    Mesh generateMesh(const Boundary& bounds, int level) const;
+  private:
+    struct Node {
+        TileBounds bounds;
+        int level;
+        ChTileMesh mesh;
+        // Static-stage heights, filled when the tile is first rebuilt for a change, so later changes re-run only the
+        // dynamic filters.
+        TileHeightCache heights;
+        // In childBounds order. All null unless split; the last two null where the tile split in two.
+        std::array<std::unique_ptr<Node>, 4> children;
+
+        bool isDivided() const { return children[0] != nullptr; }
+    };
+
+    std::unique_ptr<Node> makeNode(const TileBounds& bounds, int level) const;
+    bool updateLODRec(Node& node, const ChVector3d& cameraM, const LodParams& lod);
+    int invalidateRec(Node& node, double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg);
 
     std::shared_ptr<const ChPlanetSurface> surface_;
-    double radiusM_;   // body radius, for the LOD distances
-    std::unordered_map<const Node*, Mesh> meshes_;
-    // Static-stage heights of nodes rebuilt for changes, so later changes re-run only the dynamic filters.
-    std::unordered_map<const Node*, TileHeightCache> caches_;
-    unsigned meshSetVersion_ = 0;
-    // The root node. Declared last so its onDestroy callbacks still find the maps above alive.
-    std::unique_ptr<Node> tree_;
+    double radiusM_;  // body radius, for the LOD distances
+    std::unique_ptr<Node> root_;
 };
 
 }  // namespace planet
 }  // namespace chrono
 
-#endif   // CH_PLANET_QUADTREE_TILE_H
+#endif  // CH_PLANET_QUADTREE_TILE_H
