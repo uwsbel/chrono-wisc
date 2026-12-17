@@ -1,5 +1,5 @@
 // The Mars Desert Research Station (38.4064 N, 110.7919 W), near Hanksville, Utah, on the Earth preset.
-// Read with chrono::planet::ReadSurfaceJSON. The ground is the USGS 3DEP elevation model shipped here (about 10 m
+// Read with chrono::planet::ChPlanetTerrainFile. The ground is the USGS 3DEP elevation model (about 10 m
 // per pixel, 11 km across), so the filters add only what that model is too coarse to hold: relief under 16 m,
 // stones, and ground roughness. Beyond the model's edge the ground is level at its mean height.
 {

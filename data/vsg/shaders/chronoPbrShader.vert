@@ -1,7 +1,7 @@
 #version 450
 #extension GL_ARB_separate_shader_objects : enable
 
-#pragma import_defines (VSG_TEXTURECOORD_0, VSG_TEXTURECOORD_1, VSG_TEXTURECOORD_2, VSG_TEXTURECOORD_3, VSG_BILLBOARD, VSG_INSTANCE_TRANSLATION, VSG_INSTANCE_ROTATION, VSG_INSTANCE_SCALE, VSG_DISPLACEMENT_MAP, VSG_SKINNING, VSG_POINT_SPRITE)
+#pragma import_defines (VSG_TEXTURECOORD_0, VSG_TEXTURECOORD_1, VSG_TEXTURECOORD_2, VSG_TEXTURECOORD_3, VSG_BILLBOARD, VSG_INSTANCE_TRANSLATION, VSG_INSTANCE_ROTATION, VSG_INSTANCE_SCALE, VSG_DISPLACEMENT_MAP, VSG_SKINNING, VSG_POINT_SPRITE, VSG_DISTANCE_MORPH, VSG_SURFACE_DETAIL, VSG_TILE_NORMAL_MAP)
 
 #define VIEW_DESCRIPTOR_SET 0
 #define MATERIAL_DESCRIPTOR_SET 1
@@ -75,11 +75,42 @@ layout(set = MATERIAL_DESCRIPTOR_SET, binding = 12) readonly buffer JointMatrice
 } joint;
 #endif
 
+#ifdef VSG_DISTANCE_MORPH
+// The vertex and normal of the shape a mesh takes far from the viewpoint; w selects the range of distances over which
+// it changes to it
+layout(location = 12) in vec4 vsg_FarVertex;
+layout(location = 13) in vec3 vsg_FarNormal;
+
+layout(set = MATERIAL_DESCRIPTOR_SET, binding = 13) uniform DistanceMorph
+{
+    vec4 viewpoint;
+    vec4 ranges[32];  // start and end distance, equal where there is no change
+} distanceMorph;
+#endif
+
+#ifdef VSG_SURFACE_DETAIL
+// Share of the relief of the surface detail pressed flat, in the mesh's own shape and in its far one
+layout(location = 14) in vec2 vsg_DetailFlattening;
+#endif
+
+#ifdef VSG_TILE_NORMAL_MAP
+// Place in the tile's normal map, then how far the mesh's own normal stands in for it, in the mesh's own shape and in
+// its far one
+layout(location = 15) in vec4 vsg_TileNormalCoord;
+#endif
+
 layout(location = 0) out vec3 eyePos;
 layout(location = 1) out vec3 normalDir;
 layout(location = 2) out vec4 vertexColor;
 layout(location = 3) out vec2 texCoord[VSG_TEXCOORD_COUNT];
 layout(location = 6) out vec3 viewDir;
+#ifdef VSG_SURFACE_DETAIL
+layout(location = 7) out vec3 modelPos;
+layout(location = 8) out float detailFlattening;
+#endif
+#ifdef VSG_TILE_NORMAL_MAP
+layout(location = 9) out vec4 tileNormalCoord;  // place in the map, share of the mesh's own normal, morph
+#endif
 
 out gl_PerVertex{
     vec4 gl_Position;
@@ -128,6 +159,28 @@ void main()
 {
     vec4 vertex = vec4(vsg_Vertex, 1.0);
     vec4 normal = vec4(vsg_Normal, 0.0);
+
+#ifdef VSG_SURFACE_DETAIL
+    detailFlattening = vsg_DetailFlattening.x;
+#endif
+#ifdef VSG_TILE_NORMAL_MAP
+    tileNormalCoord = vec4(vsg_TileNormalCoord.xyz, 0.0);
+#endif
+
+#ifdef VSG_DISTANCE_MORPH
+    vec2 morphRange = distanceMorph.ranges[int(vsg_FarVertex.w)].xy;
+    if (morphRange.y > morphRange.x) {
+        float morph = smoothstep(morphRange.x, morphRange.y, distance(vsg_Vertex, distanceMorph.viewpoint.xyz));
+        vertex.xyz = mix(vsg_Vertex, vsg_FarVertex.xyz, morph);
+        normal.xyz = mix(vsg_Normal, vsg_FarNormal, morph);
+#ifdef VSG_SURFACE_DETAIL
+        detailFlattening = mix(vsg_DetailFlattening.x, vsg_DetailFlattening.y, morph);
+#endif
+#ifdef VSG_TILE_NORMAL_MAP
+        tileNormalCoord.zw = vec2(mix(vsg_TileNormalCoord.z, vsg_TileNormalCoord.w, morph), morph);
+#endif
+    }
+#endif
 
 #ifdef VSG_DISPLACEMENT_MAP
     vec3 scale = displacementMapScale.value;
@@ -184,6 +237,10 @@ void main()
     mat4 mv = pc.modelView * skinMat;
 #else
     mat4 mv = pc.modelView;
+#endif
+
+#ifdef VSG_SURFACE_DETAIL
+    modelPos = vertex.xyz;
 #endif
 
     gl_Position = (pc.projection * mv) * vertex;

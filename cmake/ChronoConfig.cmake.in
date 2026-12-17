@@ -1117,6 +1117,8 @@ foreach(COMPONENT_UPPER ${Chrono_COMPONENTS})
 
   elseif(${COMPONENT_UPPER} STREQUAL "PLANET")
 
+    _chrono_default_path(GDAL_INCLUDE_DIR "@GDAL_INCLUDE_DIR@" PATH "Path to the GDAL include directory")
+    _chrono_default_path(GDAL_LIBRARY "@GDAL_LIBRARY@" FILEPATH "Path to the GDAL library")
     find_package(GDAL QUIET)
 
     if(NOT GDAL_FOUND)

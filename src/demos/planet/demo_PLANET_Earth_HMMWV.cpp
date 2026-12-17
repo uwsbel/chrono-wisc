@@ -13,8 +13,8 @@
 // =============================================================================
 //
 // An HMMWV at the Mars Desert Research Station near Hanksville, Utah. The
-// ground is real: the USGS 3DEP elevation model of the site shipped with Chrono
-// (about 10 m per pixel, 11 km across) under a NAIP aerial image of the same
+// ground is real: the USGS 3DEP elevation model of the site (about
+// 10 m per pixel, 11 km across, downloaded the first time) under a NAIP aerial image of the same
 // ground, with procedural relief, stones and roughness finer than the model
 // holds, as the terrain file data/planet/earth/mdrs.json describes it. The vehicle drives under Earth
 // gravity on a PlanetTerrain collision patch that follows it, and the same
@@ -42,6 +42,7 @@
 
 #include "chrono_models/vehicle/hmmwv/HMMWV.h"
 
+#include "chrono_planet/ChRockBodies.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
@@ -54,7 +55,6 @@
 #include "chrono_vehicle/terrain/PlanetTerrain.h"
 #include "chrono_vehicle/wheeled_vehicle/ChWheeledVehicleVisualSystemVSG.h"
 
-#include "PlanetBoulderField.h"
 
 using namespace chrono;
 using namespace chrono::planet;
@@ -106,14 +106,10 @@ int main(int argc, char* argv[]) {
 
     // Surface, site frame and quadtree world
     // One surface for physics and rendering, so the wheels ride the drawn ground.
-    // The station's terrain file unless something else was asked for, or its elevation model is not installed
+    // The station's terrain file unless something else was asked for
     const ChEarth earth;
-    if (dems.empty() && !procedural) {
-        if (earth.IsDemAvailable(ChEarth::DEM_MDRS))
-            dems.push_back({earth.GetDataDir() + "mdrs.json"});
-        else
-            std::cout << "Not installed (see data/planet/earth/README.md): " << earth.GetDem(ChEarth::DEM_MDRS).description << "; using the preset's procedural ground" << std::endl;
-    }
+    if (dems.empty() && !procedural)
+        dems.push_back({GetChronoDataFile("planet/earth/mdrs.json")});
     const bool desert = !dems.empty();
     auto surface = CreatePresetSurface(earth, dems, zoom, root_tile_deg);
     if (!surface)
@@ -173,13 +169,13 @@ int main(int argc, char* argv[]) {
     terrain.SetContactMaterial(ground_mat);
     terrain.Initialize();
     // The ground body gets the family the boulders ignore; a rebuild creates a new body, so this is repeated then.
-    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
 
     auto& vehicle = hmmwv.GetVehicle();
 
     // Boulder field, seeded around the site before the vehicle moves
-    PlanetBoulderField boulders(sys, surface, site, ground_mat, rock_min_radius);
-    boulders.SetColor(desert ? ChColor(0.48f, 0.36f, 0.29f) : ChColor(0.42f, 0.40f, 0.37f));
+    ChRockBodies boulders(sys, surface, site, ground_mat, rock_min_radius);
+    boulders.SetColor(desert ? ChColor(0.70f, 0.57f, 0.48f) : ChColor(0.68f, 0.65f, 0.60f));
     if (use_rocks)
         boulders.Update(vehicle.GetPos(), rock_spawn_radius);
     std::cout << "Boulders around the site: " << boulders.GetNumRocks() << std::endl;
@@ -193,17 +189,24 @@ int main(int argc, char* argv[]) {
 
     // Visualization: vehicle chase camera and GUI, plus the quadtree tiles around the camera
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-    auto ground_vis = chrono_types::make_shared<ChVisualMaterial>();  // red-brown desert clay, or dry grass and soil
-    ground_vis->SetDiffuseColor(desert ? ChColor(0.62f, 0.44f, 0.33f) : ChColor(0.44f, 0.50f, 0.27f));
-    ground_vis->SetRoughness(0.95f);
+    auto ground_vis = chrono_types::make_shared<ChVisualMaterial>();  // as the image at its edges, or dry grass and soil
+    ground_vis->SetDiffuseColor(desert ? ChColor(0.73f, 0.70f, 0.65f) : ChColor(0.52f, 0.57f, 0.34f));
+    ground_vis->SetRoughness(1.0f);
     ground_vis->SetMetallic(0.0f);
     vis_planet->SetMaterial(ground_vis);
-    // The aerial image a terrain file names, draped over the ground it covers
-    ChGroundImage image;
-    if (dems.size() == 1 && dems[0].path.size() > 5 && dems[0].path.compare(dems[0].path.size() - 5, 5, ".json") == 0 && ReadGroundImageJSON(dems[0].path, image)) {
-        std::cout << "Ground image: " << image.file << std::endl;
-        vis_planet->SetGroundImage(image);
+    if (!desert) {
+        ChGroundDetail detail;  // patches of bare soil in the grass
+        detail.relief_slope = 0.1;
+        detail.tone_wavelength = 160;
+        detail.tone_octaves = 10;
+        detail.tone_variation = 0.14;
+        detail.patch_color = ChColor(0.66f, 0.56f, 0.40f);
+        detail.patch_strength = 0.8;
+        vis_planet->SetGroundDetail(detail);
     }
+    // The aerial image a terrain file names, draped over the ground it covers
+    if (IsTerrainFile(dems))
+        vis_planet->SetGroundImage(ChPlanetTerrainFile(dems[0].path).GetGroundImage());
 
     auto vis = chrono_types::make_shared<ChWheeledVehicleVisualSystemVSG>();
     vis->SetWindowTitle(desert ? "HMMWV at the Mars Desert Research Station, Utah" : "HMMWV on Earth");
@@ -256,7 +259,7 @@ int main(int argc, char* argv[]) {
         // Keep the collision patch and the boulder field around the vehicle
         if (terrain.UpdatePatch(pos)) {
             ++rebuilds;
-            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
         }
         if (use_rocks && step % 200 == 0)
             boulders.Update(pos, rock_spawn_radius, vis.get());

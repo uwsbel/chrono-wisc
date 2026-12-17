@@ -23,7 +23,7 @@ namespace chrono {
 namespace planet {
 
 ChMars::ChMars() {
-    SetDataDir(GetChronoDataFile("planet/mars/"));
+    GetDems().SetDirectory(GetChronoDataFile("planet/mars/"));
 }
 
 ChPlanetBody ChMars::GetBody() const {
@@ -79,10 +79,10 @@ std::shared_ptr<ChElevationSampler> ChMars::CreateFallback() const {
     return chrono_types::make_shared<ChNoiseElevation>(1.0, 0.1);
 }
 
-std::shared_ptr<ChFilterChain> ChMars::CreateFilterChain() const {
+std::shared_ptr<ChFilterChain> ChMars::CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const {
     const ChPlanetBody body = GetBody();
     auto chain = chrono_types::make_shared<ChFilterChain>();
-    chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, CraterParams()));
+    chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, CraterParams(), data));
     chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, RockParams()));
     chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, RoughnessParams()));
     return chain;

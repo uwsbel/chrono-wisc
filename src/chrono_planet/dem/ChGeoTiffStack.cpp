@@ -22,10 +22,11 @@
 #include <iostream>
 #include <limits>
 #include <memory>
-#include <mutex>
+#include <optional>
 #include <stdexcept>
 
 #include "chrono_planet/core/PlanetMath.h"
+#include "chrono_planet/dem/Projection.h"
 
 namespace chrono {
 namespace planet {
@@ -46,6 +47,10 @@ constexpr double kMaxAxisSkew = 1e-12;
 constexpr double kProjectionRelativeTolerance = 1e-6;
 // Cubic reconstruction samples floor(pixel) + {-1, 0, 1, 2} along each axis.
 constexpr int kSplineTaps = 4;
+// Points along each edge of a projected raster its footprint is taken from, and the most the longitude may turn from one
+// to the next (degrees).
+constexpr int kFootprintStepsPerEdge = 256;
+constexpr double kMaxFootprintTurnDeg = 90.0;
 
 struct RasterCoordinates {
     std::vector<double> columns;
@@ -103,14 +108,6 @@ struct GeoTransformInverse {
     double row(double x, double y) const { return (-(x - gt[0]) * gt[4] + (y - gt[3]) * gt[1]) / det; }
 };
 
-// GDAL's errors kept off the console while in scope: a sample outside a projection's domain is expected.
-struct QuietErrors {
-    QuietErrors() { CPLPushErrorHandler(CPLQuietErrorHandler); }
-    ~QuietErrors() { CPLPopErrorHandler(); }
-    QuietErrors(const QuietErrors&) = delete;
-    QuietErrors& operator=(const QuietErrors&) = delete;
-};
-
 // Reports once a geographic source whose raster axes are not aligned with lon/lat. It is treated as not covering.
 void warnNonseparableRaster() {
     static std::once_flag warned;
@@ -129,12 +126,6 @@ struct ChGeoTiffStack::Impl {
     // Adds a loaded raster. Throws std::runtime_error on failure.
     void addSource(std::shared_ptr<GeoTIFFLoader> ldr, const ChGeoTiffSource& source);
 
-    // OGR transforms must be released through GDAL, not delete.
-    struct TransformDeleter {
-        void operator()(OGRCoordinateTransformation* transform) const { OGRCoordinateTransformation::DestroyCT(transform); }
-    };
-    using TransformPtr = std::unique_ptr<OGRCoordinateTransformation, TransformDeleter>;
-
     // Where an overlay's data can be trusted, as a per-pixel distance to nodata or the raster edge.
     struct ValidityMask {
         std::vector<unsigned char> distancePx;   // whole pixels, saturating at 255, empty for a complete source
@@ -147,9 +138,10 @@ struct ChGeoTiffStack::Impl {
         std::shared_ptr<GeoTIFFLoader> loader;
         bool overlay;
         double pixelDeg;   // ground size of a pixel, as an angle on the body
+        double resolutionDeg;   // the spacing of samples that holds all the raster shows, the same way
         double minLon, maxLon, minLat, maxLat;   // degrees
         bool isGeographic;
-        TransformPtr toDataset;   // lon/lat -> ds, projected sources only
+        std::unique_ptr<const Projection> toDataset;   // lon/lat -> ds, projected sources only
         ValidityMask mask;        // complete for the base source
     };
 
@@ -163,6 +155,17 @@ struct ChGeoTiffStack::Impl {
     void compositeGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
     // The same at one point, NaN without data.
     [[nodiscard]] double compositePoint(double lon, double lat, double spacing) const;
+    // The resolution of the ground compositePoint gives, infinite without data.
+    [[nodiscard]] double resolutionAt(double lon, double lat) const;
+    // The same over a grid.
+    void resolutionGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
+    // The longitudes and latitudes (degrees) a raster lies within. The longitudes may run past 180. The transforms are
+    // those of a projected raster, null for a geographic one.
+    struct Footprint {
+        double minLon, maxLon, minLat, maxLat;
+    };
+    [[nodiscard]] static Footprint footprintOf(const GeoTIFFLoader& raster, const Projection* toLonLat,
+                                               const Projection* toDataset);
     // Validity mask of a raster, feathered over a fixed ground distance. edgesInvalid fades the
     // raster's own border too, which overlays need and a global base must not have.
     [[nodiscard]] static ValidityMask validityMaskOf(const GeoTIFFLoader& raster, double pixelMetres, double minValid, bool edgesInvalid,
@@ -177,12 +180,24 @@ struct ChGeoTiffStack::Impl {
     };
     // The raster at a fractional pixel.
     [[nodiscard]] static RasterSample sampleAt(const Source& source, double pixelColumn, double pixelRow);
+    // The fractional pixel at a longitude and latitude, or nullopt where the raster's projection has none.
+    struct Pixel {
+        double column, row;
+    };
+    [[nodiscard]] std::optional<Pixel> pixelAt(const Source& source, double lon, double lat) const;
     // The raster at a longitude and latitude.
     [[nodiscard]] RasterSample samplePoint(const Source& source, double lon, double lat) const;
+    // The blend weight samplePoint gives, without the height.
+    [[nodiscard]] double weightAt(const Source& source, double lon, double lat) const;
     // An overlay's sample laid over the height under it, which is NaN where there is none.
     static void layOver(double& height, double elevation, double blendWeight) {
         if (blendWeight > 0.0)
             height = std::isnan(height) ? elevation : height * (1.0 - blendWeight) + elevation * blendWeight;
+    }
+    // The same for their resolutions, which go over by the ratio. Infinite where there is nothing under the overlay.
+    static void layResolutionOver(double& resolution, double overlayResolution, double blendWeight) {
+        if (blendWeight > 0.0)
+            resolution = std::isinf(resolution) ? overlayResolution : resolution * std::pow(overlayResolution / resolution, blendWeight);
     }
     // The samples of a grid over a successfully mapped raster, as RasterSample each.
     struct RasterSamples {
@@ -195,6 +210,15 @@ struct ChGeoTiffStack::Impl {
     // A projected raster whose axes do not run along lon/lat over the grid (polar stereographic, say): every sample
     // transformed and interpolated on its own. The same spline and blend weights as the two-pass path.
     RasterSamples reconstructPointwise(const Source& source, const ChGeoGrid& grid) const;
+    // The blend weights reconstructGrid gives, without the heights.
+    [[nodiscard]] std::vector<double> weightGrid(const Source& source, const ChGeoGrid& grid) const;
+    // The grid's samples in a raster's projection, NaN outside its domain. x and y are as many as the samples.
+    void project(const Source& source, const ChGeoGrid& grid, std::vector<double>& x, std::vector<double>& y) const;
+    // The same, each sample transformed.
+    void projectEach(const Source& source, const ChGeoGrid& grid, std::vector<double>& x, std::vector<double>& y) const;
+    // The same for a projection centered on a pole, where a parallel is a circle about it: the grid's first column,
+    // turned about the pole. False, with x and y unspecified, if the projection is not such a one.
+    bool projectAboutPole(const Source& source, const ChGeoGrid& grid, std::vector<double>& x, std::vector<double>& y) const;
     std::optional<RasterCoordinates> mapToRaster(const Source& source, const ChGeoGrid& grid) const;
     RasterSamples interpolateHeights(const Source& source, const RasterCoordinates& coordinates,
                                   const AxisSamples& columns, const AxisSamples& rows) const;
@@ -202,7 +226,6 @@ struct ChGeoTiffStack::Impl {
     std::vector<Source> sources_;
     double radiusM_;
     OGRSpatialReference bodyLonLat_;
-    mutable std::mutex transformMutex_;   // OGR transforms are not thread-safe
 };
 
 ChGeoTiffStack::ChGeoTiffStack(const ChPlanetBody& body)
@@ -309,6 +332,33 @@ double ChGeoTiffStack::Impl::compositePoint(double lon, double lat, double spaci
     return height;
 }
 
+double ChGeoTiffStack::Impl::resolutionAt(double lon, double lat) const {
+    double resolution = std::numeric_limits<double>::infinity();
+    const Source* base = selectBase(lon, lon, lat, lat, 0.0);
+    if (base && weightAt(*base, lon, lat) > 0.0)
+        resolution = base->resolutionDeg;
+    for (const auto& source : sources_) {
+        if (source.overlay && meets(source, lon, lon, lat, lat))
+            layResolutionOver(resolution, source.resolutionDeg, weightAt(source, lon, lat));
+    }
+    return resolution;
+}
+
+void ChGeoTiffStack::Impl::resolutionGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
+    const double minLon = grid.lon0, maxLon = grid.lon0 + (grid.n - 1) * grid.step_lon;
+    const double minLat = grid.lat0, maxLat = grid.lat0 + (grid.n - 1) * grid.step_lat;
+    const auto layOverAll = [&](const Source& source) {
+        const std::vector<double> weights = weightGrid(source, grid);
+        for (size_t i = 0; i < out.size(); ++i)
+            layResolutionOver(out[i], source.resolutionDeg, weights[i]);
+    };
+    if (const Source* base = selectBase(minLon, maxLon, minLat, maxLat, 0.0))
+        layOverAll(*base);
+    for (const auto& source : sources_)
+        if (source.overlay && meets(source, minLon, maxLon, minLat, maxLat))
+            layOverAll(source);
+}
+
 void ChGeoTiffStack::GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& out) const {
     if (grid.n <= 0) {
         throw std::invalid_argument("ChGeoTiffStack::GetHeightGrid: n must be positive");
@@ -319,6 +369,15 @@ void ChGeoTiffStack::GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& o
 
 double ChGeoTiffStack::GetHeight(double lon_deg, double lat_deg, double spacing_deg) const {
     return m_impl->compositePoint(lon_deg, lat_deg, spacing_deg);
+}
+
+double ChGeoTiffStack::GetResolution(double lon_deg, double lat_deg) const {
+    return m_impl->resolutionAt(lon_deg, lat_deg);
+}
+
+void ChGeoTiffStack::GetResolutionGrid(const ChGeoGrid& grid, std::vector<double>& resolutions) const {
+    resolutions.assign(static_cast<size_t>(grid.n) * grid.n, std::numeric_limits<double>::infinity());
+    m_impl->resolutionGrid(grid, resolutions);
 }
 
 // GDAL resource setup and raster reconstruction.
@@ -369,12 +428,13 @@ void ChGeoTiffStack::Impl::addSource(std::shared_ptr<GeoTIFFLoader> ldr, const C
     }
 
     const bool dsIsGeo = ldr->isGeographic();
-    TransformPtr toDataset, toLonLat;
+    std::unique_ptr<const Projection> toDataset, toLonLat;
     if (!dsIsGeo) {
         const OGRSpatialReference& dsSRS = ldr->srs();
-        toDataset.reset(OGRCreateCoordinateTransformation(&bodyLonLat_, &dsSRS));
-        toLonLat.reset(OGRCreateCoordinateTransformation(&dsSRS, &bodyLonLat_));
-        if (!toDataset || !toLonLat) {
+        try {
+            toDataset = std::make_unique<Projection>(bodyLonLat_, dsSRS);
+            toLonLat = std::make_unique<Projection>(dsSRS, bodyLonLat_);
+        } catch (const std::runtime_error&) {
             throw std::runtime_error("cannot transform between the body's geographic SRS and the SRS of " + file);
         }
     }
@@ -388,20 +448,12 @@ void ChGeoTiffStack::Impl::addSource(std::shared_ptr<GeoTIFFLoader> ldr, const C
         }
     }
 
-    // Lon/lat extent from the raster corners.
     const auto& gt = ldr->geoTransform();
-    const double w = ldr->width() - 1, h = ldr->height() - 1;
-    double lon[4] = {gt[0], gt[0] + w * gt[1], gt[0] + h * gt[2], gt[0] + w * gt[1] + h * gt[2]};
-    double lat[4] = {gt[3], gt[3] + w * gt[4], gt[3] + h * gt[5], gt[3] + w * gt[4] + h * gt[5]};
-    if (toLonLat) {
-        toLonLat->Transform(4, lon, lat);
-    }
-
+    const Footprint footprint = footprintOf(*ldr, toLonLat.get(), toDataset.get());
     const double metresPerDegree = util::metersPerDegree(radiusM_);
     const double pixelMetres = std::abs(gt[1]) * (dsIsGeo ? metresPerDegree : 1.0);
-    Source src{ldr, opt.overlay, pixelMetres / metresPerDegree,
-               *std::min_element(lon, lon + 4), *std::max_element(lon, lon + 4),
-               *std::min_element(lat, lat + 4), *std::max_element(lat, lat + 4),
+    Source src{ldr, opt.overlay, pixelMetres / metresPerDegree, (opt.resolution_m > 0 ? opt.resolution_m : pixelMetres) / metresPerDegree,
+               footprint.minLon, footprint.maxLon, footprint.minLat, footprint.maxLat,
                dsIsGeo, std::move(toDataset)};
     // Overlays fade to what is under them at their edges and holes. A base source is used to its edges,
     // and gets a mask only if it has holes, so they read as no data instead of the nodata sentinel.
@@ -422,6 +474,55 @@ void ChGeoTiffStack::Impl::addSource(std::shared_ptr<GeoTIFFLoader> ldr, const C
 
     std::cout << "[ChGeoTiffStack] added source: " << file
               << (ldr->hasNodata() ? "  (nodata " + std::to_string(ldr->nodata()) + ")" : "") << '\n';
+}
+
+ChGeoTiffStack::Impl::Footprint ChGeoTiffStack::Impl::footprintOf(const GeoTIFFLoader& raster, const Projection* toLonLat,
+                                                                  const Projection* toDataset) {
+    const auto& gt = raster.geoTransform();
+    const double lastColumn = raster.width() - 1, lastRow = raster.height() - 1;
+
+    // Once around the raster's edge. A projection bends it, so its corners alone do not bound it.
+    const int steps = toLonLat ? kFootprintStepsPerEdge : 1;
+    const std::array<std::array<double, 2>, 5> corners{{{0, 0}, {lastColumn, 0}, {lastColumn, lastRow}, {0, lastRow}, {0, 0}}};
+    std::vector<double> lon, lat;
+    for (size_t edge = 0; edge + 1 < corners.size(); ++edge) {
+        for (int step = 0; step < steps; ++step) {
+            const double t = static_cast<double>(step) / steps;
+            const double column = corners[edge][0] + t * (corners[edge + 1][0] - corners[edge][0]);
+            const double row = corners[edge][1] + t * (corners[edge + 1][1] - corners[edge][1]);
+            lon.push_back(gt[0] + column * gt[1] + row * gt[2]);
+            lat.push_back(gt[3] + column * gt[4] + row * gt[5]);
+        }
+    }
+    const Footprint wholeBody{-180.0, 180.0, -90.0, 90.0};
+    if (toLonLat) {
+        if (!toLonLat->transform(static_cast<int>(lon.size()), lon.data(), lat.data()))
+            return wholeBody;   // part of the raster is off the body
+        // Follow the edge over the dateline without a jump
+        for (size_t i = 1; i < lon.size(); ++i) {
+            const double turn = std::remainder(lon[i] - lon[i - 1], 360.0);
+            if (std::abs(turn) > kMaxFootprintTurnDeg)
+                return wholeBody;   // the edge all but meets a pole: no telling on which side it passes
+            lon[i] = lon[i - 1] + turn;
+        }
+    }
+    const auto [minLon, maxLon] = std::minmax_element(lon.begin(), lon.end());
+    const auto [minLat, maxLat] = std::minmax_element(lat.begin(), lat.end());
+    Footprint footprint{*minLon, *maxLon, *minLat, *maxLat};
+
+    // A raster over a pole holds every longitude, up to the pole, which its edge does not show
+    if (toDataset) {
+        const GeoTransformInverse inverse(gt);
+        for (double pole : {-90.0, 90.0}) {
+            double x = 0.0, y = pole;
+            if (!inverse.valid() || !toDataset->transform(1, &x, &y))
+                continue;
+            const double column = inverse.col(x, y), row = inverse.row(x, y);
+            if (column >= 0 && column <= lastColumn && row >= 0 && row <= lastRow)
+                footprint = {-180.0, 180.0, std::min(footprint.minLat, pole), std::max(footprint.maxLat, pole)};
+        }
+    }
+    return footprint;
 }
 
 // Chamfer distance transform to the nearest invalid pixel or raster edge, in whole pixels.
@@ -499,12 +600,12 @@ ChGeoTiffStack::Impl::ValidityMask ChGeoTiffStack::Impl::validityMaskOf(const Ge
 }
 
 double ChGeoTiffStack::Impl::edgeBlendWeight(const Source& source, double pixelColumn, double pixelRow) {
-    if (source.mask.complete()) {
-        return 1.0;
-    }
     const int width = source.loader->width(), height = source.loader->height();
     if (!(pixelColumn >= 0.0) || !(pixelRow >= 0.0) || pixelColumn >= width - 1 || pixelRow >= height - 1) {
         return 0.0;
+    }
+    if (source.mask.complete()) {
+        return 1.0;
     }
     const int c0 = static_cast<int>(pixelColumn), r0 = static_cast<int>(pixelRow);
     const double tx = pixelColumn - c0, ty = pixelRow - r0;
@@ -565,19 +666,10 @@ std::optional<RasterCoordinates> ChGeoTiffStack::Impl::mapToRaster(const Source&
         std::vector<double> firstRowX(longitudes), firstRowY(side, latitudes[0]);
         std::vector<double> firstColumnX(side, longitudes[0]), firstColumnY(latitudes);
         double cornerX[2] = {longitudes[side - 1], longitudes[0]}, cornerY[2] = {latitudes[side - 1], latitudes[side - 1]};
-        {
-            // A point outside the projection's domain is no error here: the samples are then taken one by one
-            std::lock_guard<std::mutex> lock(transformMutex_);
-            const QuietErrors quiet;
-            if (!source.toDataset->Transform(side, firstRowX.data(), firstRowY.data())) {
-                return std::nullopt;
-            }
-            if (!source.toDataset->Transform(side, firstColumnX.data(), firstColumnY.data())) {
-                return std::nullopt;
-            }
-            if (!source.toDataset->Transform(2, cornerX, cornerY)) {
-                return std::nullopt;
-            }
+        // A point outside the projection's domain is no error here: the samples are then taken one by one
+        if (!source.toDataset->transform(side, firstRowX.data(), firstRowY.data()) || !source.toDataset->transform(side, firstColumnX.data(), firstColumnY.data()) ||
+            !source.toDataset->transform(2, cornerX, cornerY)) {
+            return std::nullopt;
         }
         const double tolerance = kProjectionRelativeTolerance * (std::abs(firstRowX[side - 1] - firstRowX[0]) + std::abs(firstColumnY[side - 1] - firstColumnY[0]) + 1.0);
         const bool separable = std::abs(cornerX[0] - firstRowX[side - 1]) < tolerance && std::abs(cornerY[0] - firstColumnY[side - 1]) < tolerance &&
@@ -596,6 +688,91 @@ std::optional<RasterCoordinates> ChGeoTiffStack::Impl::mapToRaster(const Source&
     return RasterCoordinates{std::move(pixelColumns), std::move(pixelRows)};
 }
 
+std::vector<double> ChGeoTiffStack::Impl::weightGrid(const Source& source, const ChGeoGrid& grid) const {
+    std::vector<double> weights(static_cast<size_t>(grid.n) * grid.n, 0.0);
+    if (const auto coordinates = mapToRaster(source, grid)) {
+        for (int j = 0; j < grid.n; ++j)
+            for (int i = 0; i < grid.n; ++i)
+                weights[static_cast<size_t>(j) * grid.n + i] = edgeBlendWeight(source, coordinates->columns[i], coordinates->rows[j]);
+    } else if (!source.isGeographic) {
+        std::vector<double> x(weights.size()), y(weights.size());
+        project(source, grid, x, y);
+        const GeoTransformInverse inverse(source.loader->geoTransform());
+        for (size_t k = 0; inverse.valid() && k < weights.size(); ++k)
+            weights[k] = edgeBlendWeight(source, inverse.col(x[k], y[k]), inverse.row(x[k], y[k]));
+    }
+    return weights;
+}
+
+void ChGeoTiffStack::Impl::project(const Source& source, const ChGeoGrid& grid, std::vector<double>& x, std::vector<double>& y) const {
+    if (!projectAboutPole(source, grid, x, y))
+        projectEach(source, grid, x, y);
+}
+
+void ChGeoTiffStack::Impl::projectEach(const Source& source, const ChGeoGrid& grid, std::vector<double>& x, std::vector<double>& y) const {
+    const size_t count = x.size();
+    std::vector<int> transformed(count, 0);
+    for (int j = 0; j < grid.n; ++j) {
+        for (int i = 0; i < grid.n; ++i) {
+            const size_t k = static_cast<size_t>(j) * grid.n + i;
+            x[k] = grid.lon0 + i * grid.step_lon;
+            y[k] = std::clamp(grid.lat0 + j * grid.step_lat, -90.0, 90.0);
+        }
+    }
+    source.toDataset->transform(static_cast<int>(count), x.data(), y.data(), transformed.data());
+    for (size_t k = 0; k < count; ++k) {
+        if (!transformed[k])
+            x[k] = y[k] = std::numeric_limits<double>::quiet_NaN();
+    }
+}
+
+bool ChGeoTiffStack::Impl::projectAboutPole(const Source& source, const ChGeoGrid& grid, std::vector<double>& x, std::vector<double>& y) const {
+    const int side = grid.n;
+    const double lastLon = grid.lon0 + (side - 1) * grid.step_lon;
+    const auto latitude = [&](int j) { return std::clamp(grid.lat0 + j * grid.step_lat, -90.0, 90.0); };
+
+    // The first column, the far ends of the first and last rows, and the pole nearer to the grid
+    std::vector<double> px(side + 3, grid.lon0), py(side + 3);
+    for (int j = 0; j < side; ++j)
+        py[j] = latitude(j);
+    px[side] = px[side + 1] = lastLon;
+    py[side] = latitude(0);
+    py[side + 1] = latitude(side - 1);
+    py[side + 2] = latitude(side / 2) < 0 ? -90.0 : 90.0;
+    if (!source.toDataset->transform(side + 3, px.data(), py.data()))
+        return false;
+    const double poleX = px[side + 2], poleY = py[side + 2];
+    const double extent = std::hypot(px[side - 1] - px[0], py[side - 1] - py[0]) + std::hypot(px[side] - px[0], py[side] - py[0]);
+    const double tolerance = kProjectionRelativeTolerance * (extent + 1.0);
+
+    // Longitude turns one way about the one pole and the other way about the other, or a raster may be mirrored
+    for (double sense : {1.0, -1.0}) {
+        const auto turned = [&](int j, double cosine, double sine, double& outX, double& outY) {
+            const double dx = px[j] - poleX, dy = py[j] - poleY;
+            outX = poleX + cosine * dx - sine * dy;
+            outY = poleY + sine * dx + cosine * dy;
+        };
+        const auto meets = [&](int j, int corner) {
+            const double angle = sense * util::deg2rad(lastLon - grid.lon0);
+            double cornerX, cornerY;
+            turned(j, std::cos(angle), std::sin(angle), cornerX, cornerY);
+            return std::hypot(cornerX - px[corner], cornerY - py[corner]) < tolerance;
+        };
+        if (!meets(0, side) || !meets(side - 1, side + 1))
+            continue;
+        for (int i = 0; i < side; ++i) {
+            const double angle = sense * util::deg2rad(i * grid.step_lon);
+            const double cosine = std::cos(angle), sine = std::sin(angle);
+            for (int j = 0; j < side; ++j) {
+                const size_t k = static_cast<size_t>(j) * side + i;
+                turned(j, cosine, sine, x[k], y[k]);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::reconstructPointwise(const Source& source, const ChGeoGrid& grid) const {
     const auto [lon0, lat0, stepLon, stepLat, side, spacing] = grid;
     const size_t count = static_cast<size_t>(side) * side;
@@ -604,21 +781,8 @@ ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::reconstructPointwise(c
     if (!inverse.valid()) {
         return result;
     }
-    // Every sample into the raster's projection. One past a pole is in no projection's domain: left without data.
     std::vector<double> x(count), y(count);
-    std::vector<int> transformed(count, 0);
-    for (int j = 0; j < side; ++j) {
-        for (int i = 0; i < side; ++i) {
-            const size_t k = static_cast<size_t>(j) * side + i;
-            x[k] = lon0 + i * stepLon;
-            y[k] = std::clamp(lat0 + j * stepLat, -90.0, 90.0);
-        }
-    }
-    {
-        std::lock_guard<std::mutex> lock(transformMutex_);
-        const QuietErrors quiet;
-        source.toDataset->Transform(static_cast<int>(count), x.data(), y.data(), nullptr, transformed.data());
-    }
+    project(source, grid, x, y);
 #pragma omp parallel for schedule(static) if (count >= util::kParallelMinSamples)
     for (int j = 0; j < side; ++j) {
         const double latitude = lat0 + j * stepLat;
@@ -626,7 +790,7 @@ ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::reconstructPointwise(c
             continue;
         for (int i = 0; i < side; ++i) {
             const size_t k = static_cast<size_t>(j) * side + i;
-            if (!transformed[k] || !std::isfinite(x[k]) || !std::isfinite(y[k]))
+            if (!std::isfinite(x[k]) || !std::isfinite(y[k]))
                 continue;
             const RasterSample sample = sampleAt(source, inverse.col(x[k], y[k]), inverse.row(x[k], y[k]));
             result.elevations[k] = sample.elevation;
@@ -637,12 +801,10 @@ ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::reconstructPointwise(c
 }
 
 ChGeoTiffStack::Impl::RasterSample ChGeoTiffStack::Impl::sampleAt(const Source& source, double pixelColumn, double pixelRow) {
-    const int width = source.loader->width(), height = source.loader->height();
-    if (!(pixelColumn >= 0.0) || pixelColumn >= width - 1 || !(pixelRow >= 0.0) || pixelRow >= height - 1)
-        return {};
     const double weight = edgeBlendWeight(source, pixelColumn, pixelRow);
     if (!(weight > 0.0))
         return {};
+    const int width = source.loader->width(), height = source.loader->height();
     const auto& rasterHeights = source.loader->elevation();
     const int baseColumn = static_cast<int>(std::floor(pixelColumn)), baseRow = static_cast<int>(std::floor(pixelRow));
     const auto columnWeights = bsplineWeights(pixelColumn - baseColumn), rowWeights = bsplineWeights(pixelRow - baseRow);
@@ -657,24 +819,32 @@ ChGeoTiffStack::Impl::RasterSample ChGeoTiffStack::Impl::sampleAt(const Source& 
     return {sum, weight};
 }
 
-ChGeoTiffStack::Impl::RasterSample ChGeoTiffStack::Impl::samplePoint(const Source& source, double lon, double lat) const {
+std::optional<ChGeoTiffStack::Impl::Pixel> ChGeoTiffStack::Impl::pixelAt(const Source& source, double lon, double lat) const {
     const GeoTransformInverse inverse(source.loader->geoTransform());
     if (!inverse.valid())
-        return {};
+        return std::nullopt;
     double x = lon + longitudeShift(source, lon), y = lat;
     if (source.isGeographic) {
         if (!inverse.axisAligned()) {
             warnNonseparableRaster();
-            return {};
+            return std::nullopt;
         }
     } else {
         // A point outside the projection's domain is no error: the raster just does not cover it
-        std::lock_guard<std::mutex> lock(transformMutex_);
-        const QuietErrors quiet;
-        if (!source.toDataset->Transform(1, &x, &y))
-            return {};
+        if (!source.toDataset->transform(1, &x, &y))
+            return std::nullopt;
     }
-    return sampleAt(source, inverse.col(x, y), inverse.row(x, y));
+    return Pixel{inverse.col(x, y), inverse.row(x, y)};
+}
+
+ChGeoTiffStack::Impl::RasterSample ChGeoTiffStack::Impl::samplePoint(const Source& source, double lon, double lat) const {
+    const auto pixel = pixelAt(source, lon, lat);
+    return pixel ? sampleAt(source, pixel->column, pixel->row) : RasterSample{};
+}
+
+double ChGeoTiffStack::Impl::weightAt(const Source& source, double lon, double lat) const {
+    const auto pixel = pixelAt(source, lon, lat);
+    return pixel ? edgeBlendWeight(source, pixel->column, pixel->row) : 0.0;
 }
 
 ChGeoTiffStack::Impl::RasterSamples ChGeoTiffStack::Impl::interpolateHeights(

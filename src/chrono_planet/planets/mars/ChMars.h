@@ -13,7 +13,7 @@
 // =============================================================================
 //
 // Mars as a preset planet: body constants and calibrated craters, rocks and
-// roughness. No elevation model is shipped.
+// roughness. It knows no elevation models.
 //
 // =============================================================================
 
@@ -37,7 +37,7 @@ namespace planet {
 /// Mars: craters with Martian depth and rim laws, a patchy cover of rocks, and regolith roughness. Sources for the
 /// numbers are given with each parameter set in the source file.
 ///
-/// The catalog of elevation models is empty, since none is shipped: add your own with AddDem, or pass rasters to
+/// The catalog of elevation models is empty: add your own to it (GetDems), or pass rasters to
 /// CreateSurface (MOLA, HRSC, CTX or HiRISE terrain models, or any raster GDAL opens).
 class CH_PLANET_API ChMars : public ChPlanetPreset {
   public:
@@ -50,7 +50,7 @@ class CH_PLANET_API ChMars : public ChPlanetPreset {
     /// Gentle noise, so the ground is never perfectly level.
     virtual std::shared_ptr<ChElevationSampler> CreateFallback() const override;
     /// The crater, rock and roughness layers, in that order, with the parameter sets below.
-    virtual std::shared_ptr<ChFilterChain> CreateFilterChain() const override;
+    virtual std::shared_ptr<ChFilterChain> CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const override;
 
     /// Craters from 80 km down to 10 m, simple under 7 km and complex over it.
     static ChCraterLayer::Params CraterParams();

@@ -33,14 +33,44 @@ bool belowHorizon(double cameraRadiusM, double tileMinRadiusM, double tileMaxRad
     return distanceM > reach;
 }
 
+// How far outside the view a tile may lie and still split for the view's resolution, and still keep what it split into,
+// as multiples of the cone's half angle. Between the two it keeps the state it has, so a swaying camera does not make
+// tiles split and merge over and over.
+constexpr double kSplitCone = 1.15, kMergeCone = 1.4;
+
+// The least angle between the view's axis and a direction the tile may be seen in, over the cone's half angle.
+double conesFromAxis(const TileBounds& b, const ChVector3d& cameraM, double minElev, double maxElev, double sphereRadiusM, const ViewCone& view) {
+    const double widestLat = std::max(0.0, std::abs(b.centerLatDeg) - b.halfHeightDeg);
+    const double halfWidth = util::deg2rad(b.halfWidthDeg) * std::cos(util::deg2rad(widestLat)), halfHeight = util::deg2rad(b.halfHeightDeg);
+    const double reach = (sphereRadiusM + maxElev) * std::hypot(halfWidth, halfHeight) + 0.5 * (maxElev - minElev);
+    const ChVector3d toCenter = util::pointOnSphere(b.centerLonDeg, b.centerLatDeg, sphereRadiusM + 0.5 * (minElev + maxElev)) - cameraM;
+    const double distance = toCenter.Length();
+    if (distance <= reach) {
+        return 0.0;
+    }
+    const double offAxis = std::acos(std::clamp(Vdot(toCenter, view.axis) / distance, -1.0, 1.0));
+    return std::max(0.0, offAxis - std::asin(reach / distance)) / view.halfAngle;
+}
+
 }  // namespace
 
-QuadtreeTile::QuadtreeTile(const TileBounds& bounds, std::shared_ptr<const ChPlanetSurface> surface)
-    : surface_(std::move(surface)), radiusM_(surface_->GetBody().GetRadius()), root_(makeNode(bounds, 0)) {}
+ChLodTile lodTileOfLevel(int level, const LodParams& lod) {
+    ChLodTile tile;
+    tile.level = level;
+    tile.width = std::ldexp(lod.rootWidthM, -level);
+    tile.spacing = tile.width / ChLevelOfDetail::GetDivisions(level);
+    tile.pixels_per_radian = lod.pixelsPerRadian;
+    tile.body_radius = lod.radiusM;
+    return tile;
+}
 
-std::unique_ptr<QuadtreeTile::Node> QuadtreeTile::makeNode(const TileBounds& bounds, int level) const {
-    auto node = std::make_unique<Node>(Node{bounds, level, TileMeshBuilder(surface_).build(bounds, level), {}, {}});
-    node->mesh.fromSplit = level > 0;  // only a split makes tiles below the root
+QuadtreeTile::QuadtreeTile(const TileBounds& bounds, std::shared_ptr<const ChPlanetSurface> surface)
+    : surface_(std::move(surface)), radiusM_(surface_->GetBody().GetRadius()), root_(makeNode(bounds, 0, nullptr)) {}
+
+std::unique_ptr<QuadtreeTile::Node> QuadtreeTile::makeNode(const TileBounds& bounds, int level, const Node* parent) const {
+    auto node = std::make_unique<Node>(Node{bounds, level, TileMeshBuilder(surface_).build(bounds, level, parent ? &parent->bounds : nullptr), {}, {}});
+    node->mesh.from_split = parent != nullptr;
+    node->mesh.parent = parent ? &parent->mesh : nullptr;
     return node;
 }
 
@@ -53,26 +83,33 @@ bool QuadtreeTile::updateLODRec(Node& node, const ChVector3d& cameraM, const Lod
     if (inPolarCap(bounds)) {
         return false;
     }
-    const double distance = distanceToBounds(bounds, cameraM, node.mesh.minElevation, node.mesh.maxElevation, radiusM_);
-    const bool hidden = belowHorizon(cameraM.Length(), radiusM_ + node.mesh.minElevation, radiusM_ + node.mesh.maxElevation, distance, lod);
+    const double distance = distanceToBounds(bounds, cameraM, node.mesh.min_elevation, node.mesh.max_elevation, radiusM_);
+    const bool hidden = belowHorizon(cameraM.Length(), radiusM_ + node.mesh.min_elevation, radiusM_ + node.mesh.max_elevation, distance, lod);
     const bool canSplit = node.level < lod.maxLevel && !hidden;
     const bool forced = node.level < lod.minLevel;  // with canSplit, not below the horizon
 
     // What the criterion is told. The horizon, the zoom limits and the polar cap stay the tree's own.
-    ChLodTile tile;
-    tile.level = node.level;
+    ChLodTile tile = lodTileOfLevel(node.level, lod);
     tile.center_lon = bounds.centerLonDeg;
     tile.center_lat = bounds.centerLatDeg;
     tile.half_width = bounds.halfWidthDeg;
     tile.half_height = bounds.halfHeightDeg;
-    tile.width = lod.rootWidthM / static_cast<double>(1 << std::min(node.level, 30));
-    tile.spacing = tile.width / ChLevelOfDetail::GetDivisions(node.level);
-    tile.min_elevation = node.mesh.minElevation;
-    tile.max_elevation = node.mesh.maxElevation;
+    tile.min_elevation = node.mesh.min_elevation;
+    tile.max_elevation = node.mesh.max_elevation;
     tile.distance = distance;
     tile.viewpoint = cameraM;
-    tile.pixels_per_radian = lod.pixelsPerRadian;
-    tile.body_radius = radiusM_;
+
+    // Tiles outside a narrow view are refined as for a wider one
+    ChLodTile mergeTile = tile;
+    if (lod.pixelsPerRadianAside < lod.pixelsPerRadian) {
+        const double cones = conesFromAxis(bounds, cameraM, node.mesh.min_elevation, node.mesh.max_elevation, radiusM_, lod.view);
+        if (cones > kSplitCone) {
+            tile.pixels_per_radian = lod.pixelsPerRadianAside;
+        }
+        if (cones > kMergeCone) {
+            mergeTile.pixels_per_radian = lod.pixelsPerRadianAside;
+        }
+    }
 
     bool changed = false;
     if (canSplit && (forced || lod.criterion->ShouldSplit(tile))) {
@@ -80,29 +117,27 @@ bool QuadtreeTile::updateLODRec(Node& node, const ChVector3d& cameraM, const Lod
             const auto childrenBounds = childBounds(bounds);
             const int count = childCount(bounds);
             for (int k = 0; k < count; ++k) {
-                node.children[k] = makeNode(childrenBounds[k], node.level + 1);
+                node.children[k] = makeNode(childrenBounds[k], node.level + 1, &node);
             }
             changed = true;
         }
-        for (const std::unique_ptr<Node>& child : node.children) {
-            if (child) {
-                changed = updateLODRec(*child, cameraM, lod) || changed;
-            }
-        }
-    } else if (hidden || (!forced && lod.criterion->ShouldMerge(tile))) {
-        if (node.isDivided()) {
-            node.children = {};
-            changed = true;
+    } else if (node.isDivided() && (hidden || (!forced && lod.criterion->ShouldMerge(mergeTile)))) {
+        node.children = {};
+        changed = true;
+    }
+    for (const std::unique_ptr<Node>& child : node.children) {
+        if (child) {
+            changed = updateLODRec(*child, cameraM, lod) || changed;
         }
     }
     return changed;
 }
 
 int QuadtreeTile::invalidate(double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg) {
-    return invalidateRec(*root_, minLon, minLat, maxLon, maxLat, maxSpacingDeg);
+    return invalidateRec(*root_, nullptr, minLon, minLat, maxLon, maxLat, maxSpacingDeg);
 }
 
-int QuadtreeTile::invalidateRec(Node& node, double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg) {
+int QuadtreeTile::invalidateRec(Node& node, const Node* parent, double minLon, double minLat, double maxLon, double maxLat, double maxSpacingDeg) {
     const TileBounds& b = node.bounds;
     if (b.centerLatDeg + b.halfHeightDeg < minLat || b.centerLatDeg - b.halfHeightDeg > maxLat) {
         return 0;
@@ -111,14 +146,15 @@ int QuadtreeTile::invalidateRec(Node& node, double minLon, double minLat, double
         return 0;
     }
     int rebuilt = 0;
-    if (2.0 * b.halfWidthDeg / ChLevelOfDetail::GetDivisions(node.level) < maxSpacingDeg) {
+    if (2.0 * b.halfHeightDeg / ChLevelOfDetail::GetDivisions(node.level) < maxSpacingDeg) {
         // A new mesh with a new id, which is how a renderer knows to replace the old one.
-        node.mesh = TileMeshBuilder(surface_).build(b, node.level, &node.heights);
+        node.mesh = TileMeshBuilder(surface_).build(b, node.level, parent ? &parent->bounds : nullptr, &node.heights);
+        node.mesh.parent = parent ? &parent->mesh : nullptr;
         ++rebuilt;
     }
     for (const std::unique_ptr<Node>& child : node.children) {
         if (child) {
-            rebuilt += invalidateRec(*child, minLon, minLat, maxLon, maxLat, maxSpacingDeg);
+            rebuilt += invalidateRec(*child, &node, minLon, minLat, maxLon, maxLat, maxSpacingDeg);
         }
     }
     return rebuilt;

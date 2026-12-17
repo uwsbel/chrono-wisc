@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numeric>
 
 #include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/ChLevelOfDetail.h"
@@ -24,20 +25,24 @@ ChVector3d unit(const ChVector3d& v) {
     return length > 1e-8 ? ChVector3d(v.x() / length, v.y() / length, v.z() / length) : v;
 }
 
-// A tile's rectangle scaled about its center.
-TileBounds expanded(const TileBounds& bounds, double factor) {
+// A rectangle of so many cells per side, grown by one cell on every side.
+TileBounds withRing(const TileBounds& bounds, int cellsPerSide) {
+    const double factor = 1.0 + 2.0 / cellsPerSide;
     TileBounds result = bounds;
     result.halfWidthDeg *= factor;
     result.halfHeightDeg *= factor;
     return result;
 }
 
-// Where a tile lies in the texture of the whole body: its south-west corner and its size, each in [0, 1].
-void textureBounds(const TileBounds& b, double* origin, double* size) {
-    origin[0] = (b.centerLonDeg - b.halfWidthDeg + 180.0) / 360.0;
-    origin[1] = (b.centerLatDeg - b.halfHeightDeg + 90.0) / 180.0;
-    size[0] = 2.0 * b.halfWidthDeg / 360.0;
-    size[1] = 2.0 * b.halfHeightDeg / 180.0;
+// The samples of a grid inside its outermost ring, for a grid of `side` samples a side.
+std::vector<double> withoutRing(const std::vector<double>& samples, int side, int componentsPerSample) {
+    std::vector<double> inner;
+    inner.reserve(static_cast<size_t>(side - 2) * (side - 2) * componentsPerSample);
+    for (int row = 1; row + 1 < side; ++row) {
+        const auto first = samples.begin() + (static_cast<std::ptrdiff_t>(row) * side + 1) * componentsPerSample;
+        inner.insert(inner.end(), first, first + static_cast<std::ptrdiff_t>(side - 2) * componentsPerSample);
+    }
+    return inner;
 }
 
 // Height of a cartesian point above a sphere of the given radius, meters.
@@ -55,47 +60,45 @@ ChVector3d skirtVertex(const ChVector3d& p, double depth) {
     return ChVector3d(p.x() * s, p.y() * s, p.z() * s);
 }
 
-// Heights in meters above the reference sphere on a (divisions+1)^2 grid over b, row-major south to north, with the
-// relief filtered to the grid's own spacing on the ground. staticHeights, if given, caches the surface's static stage:
-// an empty vector is filled with it, a filled one is used instead of recomputing it, so only the dynamic filters run
-// again.
-std::vector<double> elevationGrid(const TileBounds& b, int divisions, const ChPlanetSurface& surface, std::vector<double>* staticHeights) {
+// The surface on a (divisions+1)^2 grid over a rectangle, row-major south to north.
+struct SurfaceGrid {
+    std::vector<double> positionsM;  // planet-centered, packed xyz
+    std::vector<double> changesM;    // what the dynamic filters add to the heights
+};
+
+// Heights in meters above the reference sphere, with the relief filtered to the grid's own spacing on the ground.
+// staticHeights, if given, caches the surface's static stage: an empty vector is filled with it, a filled one is used
+// instead of recomputing it, so only the dynamic filters run again.
+std::vector<double> elevationGrid(const TileBounds& b, int divisions, const ChPlanetSurface& surface, std::vector<double>* staticHeights, std::vector<double>& changesM) {
     const int n = divisions + 1;
     const size_t count = static_cast<size_t>(n) * n;
     const double stepLon = 2.0 * b.halfWidthDeg / divisions, stepLat = 2.0 * b.halfHeightDeg / divisions;
     const double startLat = b.centerLatDeg - b.halfHeightDeg;
 
     // Heights on the surface. The DEM sees the unwrapped origin; the surface wraps it for the relief.
-    // The relief's spacing is an angle on the body: the grid's coarser step on the ground. A tile as many degrees wide
-    // as tall is coarser in latitude, and that step equals its step in longitude. One split north and south only is
-    // wider in degrees, and its step in longitude is shortened by the cosine of its latitude.
-    const double stepLonOnGround = stepLon * std::cos(util::deg2rad(b.centerLatDeg));
-    const double spacingDeg = std::max(stepLat, std::min(stepLon, stepLonOnGround));
-    const ChGeoGrid grid{b.centerLonDeg - b.halfWidthDeg, startLat, stepLon, stepLat, n, spacingDeg};
-    std::vector<double> heights;
-    if (!staticHeights) {
-        surface.GetElevationGrid(grid, heights);
-        return heights;
-    }
-    if (staticHeights->size() == count) {
-        heights = *staticHeights;
-    } else {
-        surface.GetStaticElevationGrid(grid, heights);
-        *staticHeights = heights;
-    }
+    // The relief's spacing is the step in latitude, the same for every tile of a level wherever it lies: neighbors then
+    // agree on the heights they share, and a physics query at the level's zoom gives them too.
+    const ChGeoGrid grid{b.centerLonDeg - b.halfWidthDeg, startLat, stepLon, stepLat, n, stepLat};
+    std::vector<double> uncached;
+    std::vector<double>& statics = staticHeights ? *staticHeights : uncached;
+    if (statics.size() != count)
+        surface.GetStaticElevationGrid(grid, statics);
+    std::vector<double> heights = statics;
     surface.ApplyDynamicFilters(grid, heights);
-
+    changesM.resize(count);
+    for (size_t k = 0; k < count; ++k)
+        changesM[k] = heights[k] - statics[k];
     return heights;
 }
 
-// Planet-centered positions (packed xyz, meters) of the surface on the grid of elevationGrid.
-std::vector<double> cartesianGrid(const TileBounds& b, int divisions, const ChPlanetSurface& surface, std::vector<double>* staticHeights) {
+SurfaceGrid sampleSurface(const TileBounds& b, int divisions, const ChPlanetSurface& surface, std::vector<double>* staticHeights) {
     const int n = divisions + 1;
     const size_t count = static_cast<size_t>(n) * n;
     const double stepLon = 2.0 * b.halfWidthDeg / divisions, stepLat = 2.0 * b.halfHeightDeg / divisions;
     const double startLon = util::wrapLongitude(b.centerLonDeg - b.halfWidthDeg), startLat = b.centerLatDeg - b.halfHeightDeg;
 
-    const auto elev = elevationGrid(b, divisions, surface, staticHeights);
+    SurfaceGrid grid;
+    const auto elev = elevationGrid(b, divisions, surface, staticHeights, grid.changesM);
 
     // Trig of the grid's longitudes and latitudes.
     std::vector<double> cosLon(n), sinLon(n), cosLat(n), sinLat(n);
@@ -111,7 +114,8 @@ std::vector<double> cartesianGrid(const TileBounds& b, int divisions, const ChPl
     }
 
     const double radiusM = surface.GetBody().GetRadius();
-    std::vector<double> outPos(count * 3);
+    std::vector<double>& outPos = grid.positionsM;
+    outPos.resize(count * 3);
     {
 #pragma omp parallel for schedule(static) if (count >= util::kParallelMinSamples)
         for (int j = 0; j < n; ++j) {
@@ -125,27 +129,29 @@ std::vector<double> cartesianGrid(const TileBounds& b, int divisions, const ChPl
             }
         }
     }
-    return outPos;
+    return grid;
 }
 
 }  // namespace
 
-ChTileMesh TileMeshBuilder::build(const TileBounds& bounds, int level, TileHeightCache* cache) const {
+ChTileMesh TileMeshBuilder::build(const TileBounds& bounds, int level, const TileBounds* parentBounds, TileHeightCache* cache) const {
     const int divisions = ChLevelOfDetail::GetDivisions(level);
     const auto fine = sampleFineGrid(bounds, divisions, *surface_, cache ? &cache->fine : nullptr);
-    const auto parent = sampleParentLattice(bounds, level, divisions, *surface_, cache ? &cache->parent : nullptr);
+    const auto parent = parentBounds ? std::make_optional(sampleParentLattice(bounds, *parentBounds, level, *surface_, cache ? &cache->parent : nullptr)) : std::nullopt;
     const auto geometry = summarizeGeometry(fine.positionsM, surface_->GetBody().GetRadius());
     const double skirtDepthM = skirtDepthForLevel(level);
     ChTileMesh mesh;
     mesh.level = level;
-    mesh.centerX = geometry.centerM.x();
-    mesh.centerY = geometry.centerM.y();
-    mesh.centerZ = geometry.centerM.z();
-    mesh.minElevation = geometry.minElevationM;
-    mesh.maxElevation = geometry.maxElevationM;
+    mesh.west = bounds.centerLonDeg - bounds.halfWidthDeg;
+    mesh.south = bounds.centerLatDeg - bounds.halfHeightDeg;
+    mesh.width = 2.0 * bounds.halfWidthDeg;
+    mesh.height = 2.0 * bounds.halfHeightDeg;
+    mesh.center = geometry.centerM;
+    mesh.min_elevation = geometry.minElevationM;
+    mesh.max_elevation = geometry.maxElevationM;
     mesh.radius = boundingRadiusM(fine.positionsM, geometry.centerM, skirtDepthM);
-    textureBounds(bounds, mesh.uvMin, mesh.uvSize);
     mesh.vertices = packVertices(fine, parent, geometry.centerM, skirtDepthM);
+    mesh.changes = packChanges(fine, parent);
     return mesh;
 }
 
@@ -159,39 +165,39 @@ double TileMeshBuilder::skirtDepthForLevel(int level) {
 TileMeshBuilder::FineGrid TileMeshBuilder::sampleFineGrid(const TileBounds& bounds, int divisions, const ChPlanetSurface& surface, std::vector<double>* cache) {
     FineGrid grid;
     grid.side = divisions + 1;
-    {
-        grid.positionsM = cartesianGrid(bounds, divisions, surface, cache);
-        grid.uv.resize(static_cast<size_t>(grid.side) * grid.side * 2);
-        for (int row = 0; row < grid.side; ++row) {
-            for (int column = 0; column < grid.side; ++column) {
-                const size_t vertex = static_cast<size_t>(row) * grid.side + column;
-                grid.uv[vertex * 2] = static_cast<float>(static_cast<double>(column) / divisions);
-                grid.uv[vertex * 2 + 1] = static_cast<float>(static_cast<double>(row) / divisions);
-            }
+    // Sampled one ring of cells wider than the tile, so the normals along its border see the ground on both sides and
+    // match those of the tile next to it.
+    const int ringSide = grid.side + 2;
+    const auto sampled = sampleSurface(withRing(bounds, divisions), divisions + 2, surface, cache);
+    grid.positionsM = withoutRing(sampled.positionsM, ringSide, 3);
+    grid.slopes = withoutRing(slopesFor(sampled.positionsM, ringSide), ringSide, 2);
+    grid.changesM = withoutRing(sampled.changesM, ringSide, 1);
+    grid.uv.resize(static_cast<size_t>(grid.side) * grid.side * 2);
+    for (int row = 0; row < grid.side; ++row) {
+        for (int column = 0; column < grid.side; ++column) {
+            const size_t vertex = static_cast<size_t>(row) * grid.side + column;
+            grid.uv[vertex * 2] = static_cast<float>(static_cast<double>(column) / divisions);
+            grid.uv[vertex * 2 + 1] = static_cast<float>(static_cast<double>(row) / divisions);
         }
-    }
-    {
-        grid.slopes = slopesFor(grid.positionsM, grid.side);
     }
     return grid;
 }
 
-// The parent's lattice, one ring of cells wider than this tile, so every fine vertex has a parent cell.
-std::optional<TileMeshBuilder::ParentLattice> TileMeshBuilder::sampleParentLattice(const TileBounds& bounds,
-                                                                                    int level,
-                                                                                    int divisions,
-                                                                                    const ChPlanetSurface& surface,
-                                                                                    std::vector<double>* cache) {
-    const int parentDivisions = level > 0 ? ChLevelOfDetail::GetDivisions(level - 1) / 2 : 0;   // parent cells across this tile
-    if (parentDivisions < 1) {
-        return std::nullopt;
-    }
+// The lattice covers the tile's quarter of the parent, or all of the parent where the tile is one of two halves: either
+// way as many parent cells wide as tall, which is what the surface samples.
+TileMeshBuilder::ParentLattice TileMeshBuilder::sampleParentLattice(const TileBounds& bounds, const TileBounds& parentBounds, int level,
+                                                                    const ChPlanetSurface& surface, std::vector<double>* cache) {
+    const int divisions = ChLevelOfDetail::GetDivisions(level), parentDivisions = ChLevelOfDetail::GetDivisions(level - 1);
+    const bool isHalf = bounds.halfWidthDeg > 0.75 * parentBounds.halfWidthDeg;
     ParentLattice parent;
-    parent.divisions = parentDivisions;
-    parent.fineCellsPerCell = divisions / parentDivisions;   // fine cells per parent cell
-    const TileBounds ring = expanded(bounds, 1.0 + 2.0 / parent.divisions);
-    parent.side = parent.divisions + 3;   // coarse grid side incl. ring
-    parent.positionsM = cartesianGrid(ring, parent.divisions + 2, surface, cache);
+    const int cells = isHalf ? parentDivisions : parentDivisions / 2;
+    parent.side = cells + 3;
+    parent.fineRowsPerCell = 2 * divisions / parentDivisions;
+    parent.fineColumnsPerCell = isHalf ? divisions / parentDivisions : parent.fineRowsPerCell;
+    parent.firstRow = 1 + (isHalf && bounds.centerLatDeg > parentBounds.centerLatDeg ? parentDivisions / 2 : 0);
+    auto sampled = sampleSurface(withRing(isHalf ? parentBounds : bounds, cells), cells + 2, surface, cache);
+    parent.positionsM = std::move(sampled.positionsM);
+    parent.changesM = std::move(sampled.changesM);
     parent.slopes = slopesFor(parent.positionsM, parent.side);
     return parent;
 }
@@ -210,30 +216,51 @@ TileMeshBuilder::GeometrySummary TileMeshBuilder::summarizeGeometry(const std::v
     return {ChVector3d(cx / double(gridCount), cy / double(gridCount), cz / double(gridCount)), minElev, maxElev};
 }
 
+std::vector<size_t> TileMeshBuilder::vertexSamples(int side) {
+    const size_t n = side;
+    std::vector<size_t> samples(n * n);
+    std::iota(samples.begin(), samples.end(), size_t(0));
+    samples.reserve(n * n + 4 * n);
+    for (size_t k = 0; k < n; ++k)
+        samples.push_back(k);  // south row
+    for (size_t k = 0; k < n; ++k)
+        samples.push_back((n - 1) * n + k);  // north row
+    for (size_t k = 0; k < n; ++k)
+        samples.push_back(k * n);  // west column
+    for (size_t k = 0; k < n; ++k)
+        samples.push_back(k * n + (n - 1));  // east column
+    return samples;
+}
+
 std::vector<ChTileVertex> TileMeshBuilder::packVertices(const FineGrid& fine, const std::optional<ParentLattice>& parent,
                                                          const ChVector3d& centerM, double skirtDepthM) {
-    const int n = fine.side;
+    const auto samples = vertexSamples(fine.side);
+    const size_t gridCount = static_cast<size_t>(fine.side) * fine.side;
     std::vector<ChTileVertex> vertices;
-    vertices.reserve(static_cast<size_t>(n) * n + 4 * n);
-    for (int j = 0; j < n; ++j) {
-        for (int i = 0; i < n; ++i) {
-            const size_t v = static_cast<size_t>(j) * n + i;
-            vertices.push_back(vertexAt(fine, v, at(fine.positionsM, v) - centerM, parentPositionAt(fine, parent, j, i) - centerM, parentSlopeAt(fine, parent, j, i)));
+    vertices.reserve(samples.size());
+    for (size_t sample : samples) {
+        const int row = static_cast<int>(sample) / fine.side, column = static_cast<int>(sample) % fine.side;
+        ChVector3d positionM = at(fine.positionsM, sample), parentPositionM = parentPositionAt(fine, parent, row, column);
+        if (vertices.size() >= gridCount) {
+            positionM = skirtVertex(positionM, skirtDepthM);
+            parentPositionM = skirtVertex(parentPositionM, skirtDepthM);
         }
+        vertices.push_back(vertexAt(fine, sample, positionM - centerM, parentPositionM - centerM, parentSlopeAt(fine, parent, row, column)));
     }
-    // Skirts do not ease in: their parent shape is their own.
-    auto skirt = [&](auto&& gridIndexAt) {
-        for (int k = 0; k < n; ++k) {
-            const size_t src = gridIndexAt(k);
-            const ChVector3d positionM = skirtVertex(at(fine.positionsM, src), skirtDepthM) - centerM;
-            vertices.push_back(vertexAt(fine, src, positionM, positionM, {fine.slopes[src * 2], fine.slopes[src * 2 + 1]}));
-        }
-    };
-    skirt([n](int k) { return static_cast<size_t>(k); });                 // south row
-    skirt([n](int k) { return static_cast<size_t>((n - 1) * n + k); });   // north row
-    skirt([n](int k) { return static_cast<size_t>(k * n); });             // west column
-    skirt([n](int k) { return static_cast<size_t>(k * n + (n - 1)); });   // east column
     return vertices;
+}
+
+std::vector<ChTileMesh::Change> TileMeshBuilder::packChanges(const FineGrid& fine, const std::optional<ParentLattice>& parent) {
+    auto none = [](const std::vector<double>& changesM) { return std::all_of(changesM.begin(), changesM.end(), [](double change) { return change == 0; }); };
+    if (none(fine.changesM) && (!parent || none(parent->changesM)))
+        return {};
+    std::vector<ChTileMesh::Change> changes;
+    for (size_t sample : vertexSamples(fine.side)) {
+        const int row = static_cast<int>(sample) / fine.side, column = static_cast<int>(sample) % fine.side;
+        const double own = fine.changesM[sample];
+        changes.push_back({static_cast<float>(own), static_cast<float>(parent ? parentComponentAt(*parent, parent->changesM, 1, row, column, 0) : own)});
+    }
+    return changes;
 }
 
 double TileMeshBuilder::boundingRadiusM(const std::vector<double>& positionsM, const ChVector3d& centerM, double skirtDepthM) {
@@ -318,21 +345,20 @@ TileMeshBuilder::Slope2 TileMeshBuilder::parentSlopeAt(const FineGrid& fine, con
             parentComponentAt(*parent, parent->slopes, 2, row, column, 1)};
 }
 
-// Packed parent samples include one extra cell around the tile.
+// On the two triangles the parent's mesh draws the cell with, split from its north-west to its south-east corner, so a
+// tile in its parent's shape is the parent's surface.
 double TileMeshBuilder::parentComponentAt(const ParentLattice& parent, const std::vector<double>& samples, int componentsPerSample,
                                              int row, int column, int component) {
-    const int southRow = row / parent.fineCellsPerCell,
-              westColumn = column / parent.fineCellsPerCell;   // parent cell
-    const int northRow = std::min(southRow + 1, parent.divisions),
-              eastColumn = std::min(westColumn + 1, parent.divisions);
-    const double rowFraction = double(row - southRow * parent.fineCellsPerCell) / parent.fineCellsPerCell,
-                 columnFraction = double(column - westColumn * parent.fineCellsPerCell) / parent.fineCellsPerCell;
-    auto at = [&](int r, int c) {
-        return samples[(static_cast<size_t>(r + 1) * parent.side + (c + 1)) * componentsPerSample + component];
+    const int southRow = row / parent.fineRowsPerCell, westColumn = column / parent.fineColumnsPerCell;   // parent cell
+    const double north = double(row % parent.fineRowsPerCell) / parent.fineRowsPerCell,
+                 east = double(column % parent.fineColumnsPerCell) / parent.fineColumnsPerCell;   // place in the cell
+    auto corner = [&](int up, int right) {
+        return samples[(static_cast<size_t>(parent.firstRow + southRow + up) * parent.side + (1 + westColumn + right)) * componentsPerSample + component];
     };
-    const double southValue = at(southRow, westColumn) * (1.0 - columnFraction) + at(southRow, eastColumn) * columnFraction;
-    const double northValue = at(northRow, westColumn) * (1.0 - columnFraction) + at(northRow, eastColumn) * columnFraction;
-    return southValue * (1.0 - rowFraction) + northValue * rowFraction;
+    if (north + east <= 1.0) {
+        return corner(0, 0) * (1.0 - north - east) + corner(0, 1) * east + corner(1, 0) * north;
+    }
+    return corner(1, 1) * (north + east - 1.0) + corner(0, 1) * (1.0 - north) + corner(1, 0) * (1.0 - east);
 }
 
 ChTileVertex TileMeshBuilder::vertexAt(const FineGrid& fine, size_t sample, const ChVector3d& positionM,

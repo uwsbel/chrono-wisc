@@ -86,6 +86,11 @@ vsg::ref_ptr<vsg::ShaderSet> createPbrShaderSet(vsg::ref_ptr<const vsg::Options>
     shaderSet->addAttributeBinding("vsg_JointIndices", "VSG_SKINNING", 10, VK_FORMAT_R32G32B32A32_SINT, vsg::ivec4Array::create(1));
     shaderSet->addAttributeBinding("vsg_JointWeights", "VSG_SKINNING", 11, VK_FORMAT_R32G32B32A32_SFLOAT, vsg::vec4Array::create(1));
 
+    shaderSet->addAttributeBinding("vsg_FarVertex", "VSG_DISTANCE_MORPH", 12, VK_FORMAT_R32G32B32A32_SFLOAT, vsg::vec4Array::create(1));
+    shaderSet->addAttributeBinding("vsg_FarNormal", "VSG_DISTANCE_MORPH", 13, VK_FORMAT_R32G32B32_SFLOAT, vsg::vec3Array::create(1));
+    shaderSet->addAttributeBinding("vsg_DetailFlattening", "VSG_SURFACE_DETAIL", 14, VK_FORMAT_R32G32_SFLOAT, vsg::vec2Array::create(1));
+    shaderSet->addAttributeBinding("vsg_TileNormalCoord", "VSG_TILE_NORMAL_MAP", 15, VK_FORMAT_R32G32B32A32_SFLOAT, vsg::vec4Array::create(1));
+
     shaderSet->addDescriptorBinding("diffuseMap", "VSG_DIFFUSE_MAP", MATERIAL_DESCRIPTOR_SET, 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                                     vsg::ubvec4Array2D::create(1, 1, vsg::Data::Properties{VK_FORMAT_R8G8B8A8_UNORM}));
     shaderSet->addDescriptorBinding("detailMap", "VSG_DETAIL_MAP", MATERIAL_DESCRIPTOR_SET, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -113,6 +118,15 @@ vsg::ref_ptr<vsg::ShaderSet> createPbrShaderSet(vsg::ref_ptr<const vsg::Options>
 
     shaderSet->addDescriptorBinding("jointMatrices", "VSG_SKINNING", MATERIAL_DESCRIPTOR_SET, 12, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT,
                                     vsg::mat4Value::create());
+
+    shaderSet->addDescriptorBinding("distanceMorph", "VSG_DISTANCE_MORPH", MATERIAL_DESCRIPTOR_SET, 13, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT,
+                                    vsg::vec4Array::create(1 + kMaxMorphRanges));
+
+    shaderSet->addDescriptorBinding("surfaceDetail", "VSG_SURFACE_DETAIL", MATERIAL_DESCRIPTOR_SET, 14, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    vsg::vec4Array::create(3), vsg::CoordinateSpace::LINEAR);
+
+    shaderSet->addDescriptorBinding("tileNormalMap", "VSG_TILE_NORMAL_MAP", kTileDescriptorSet, 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    vsg::uintArray2D::create(1, 1, vsg::Data::Properties{VK_FORMAT_A2B10G10R10_UNORM_PACK32}), vsg::CoordinateSpace::LINEAR);
 
     shaderSet->addDescriptorBinding("lightData", "", VIEW_DESCRIPTOR_SET, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                     vsg::vec4Array::create(64));
@@ -193,7 +207,8 @@ vsg::ref_ptr<vsg::StateGroup> createPbrStateGroup(vsg::ref_ptr<const vsg::Option
                                                   std::shared_ptr<ChVisualMaterial> material,
                                                   bool double_faced,
                                                   bool wireframe,
-                                                  float wire_width) {
+                                                  float wire_width,
+                                                  const ChGroundShadingVSG& ground) {
     vsg::ref_ptr<vsg::SharedObjects> sharedObjects;
 
     bool use_blending = (material->GetOpacity() < 1.0) || (!material->GetOpacityTexture().empty());
@@ -222,6 +237,19 @@ vsg::ref_ptr<vsg::StateGroup> createPbrStateGroup(vsg::ref_ptr<const vsg::Option
     graphicsPipelineConfig->enableArray("vsg_Normal", VK_VERTEX_INPUT_RATE_VERTEX, 12);
     graphicsPipelineConfig->enableArray("vsg_TexCoord0", VK_VERTEX_INPUT_RATE_VERTEX, 8);
     graphicsPipelineConfig->enableArray("vsg_Color", VK_VERTEX_INPUT_RATE_VERTEX, 16);
+    if (ground.distance_morph) {
+        graphicsPipelineConfig->enableArray("vsg_FarVertex", VK_VERTEX_INPUT_RATE_VERTEX, 16);
+        graphicsPipelineConfig->enableArray("vsg_FarNormal", VK_VERTEX_INPUT_RATE_VERTEX, 12);
+        graphicsPipelineConfig->assignDescriptor("distanceMorph", ground.distance_morph);
+    }
+    if (ground.surface_detail) {
+        graphicsPipelineConfig->enableArray("vsg_DetailFlattening", VK_VERTEX_INPUT_RATE_VERTEX, 8);
+        graphicsPipelineConfig->assignDescriptor("surfaceDetail", ground.surface_detail);
+    }
+    if (ground.tile_normal_maps) {
+        graphicsPipelineConfig->enableArray("vsg_TileNormalCoord", VK_VERTEX_INPUT_RATE_VERTEX, 16);
+        defines.insert("VSG_TILE_NORMAL_MAP");
+    }
 
     /*
     if (wireframe) {

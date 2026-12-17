@@ -26,10 +26,12 @@
 // to a CSV file at exit.
 //
 // Command line: GeoTIFF paths form the DEM stack shared by physics and
-// rendering; with none, the Moon DEM resources shipped with Chrono
-// (global low resolution plus the Apollo 17 landing site) are used. Flags: --no-rocks skips the
+// rendering; with none, the Moon preset's global low resolution and Apollo 17
+// models are used, downloaded the first time. Flags: --no-rocks skips the
 // boulder field, --bulldozing enables soil displacement at the rut borders,
 // --cpu-raycast forces SCM's CPU ray casting in a build with the SCM GPU backend.
+// A JSON terrain file in their place takes the demo to the site it describes:
+// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
 //
 // =============================================================================
 
@@ -51,6 +53,7 @@
 
 #include "chrono_models/robot/viper/Viper.h"
 
+#include "chrono_planet/ChRockBodies.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
@@ -67,16 +70,13 @@
 #include "chrono_vsg/ChGuiComponentVSG.h"
 #include "chrono_vsg/ChVisualSystemVSG.h"
 
-#include "PlanetBoulderField.h"
 
 using namespace chrono;
 using namespace chrono::planet;
 using namespace chrono::vehicle;
 using namespace chrono::viper;
 
-// Landing site (Apollo 17 region) and the quadtree zoom the physics surface is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles).
@@ -193,7 +193,8 @@ int main(int argc, char* argv[]) {
     auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
     if (!surface)
         return 1;
-    ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDemoSite(dems);
+    ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
     // The drawn terrain is a view of the physics surface with the soil deformation on top. SCM samples the
@@ -275,13 +276,14 @@ int main(int argc, char* argv[]) {
     terrain.SetPlotType(SCMTerrain::PLOT_SINKAGE, 0, 0.15);
 
     // Boulder field, seeded around the site before the rover moves
-    PlanetBoulderField boulders(&sys, surface, site, rock_mat, rock_min_radius);
+    ChRockBodies boulders(&sys, surface, site, rock_mat, rock_min_radius);
     if (use_rocks)
         boulders.Update(chassis->GetPos(), rock_spawn_radius);
     std::cout << "Boulders around the site: " << boulders.GetNumRocks() << std::endl;
 
     // Visualization: undeformed quadtree tiles, SCM active boxes, rover and rocks
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
+    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
     // Ruts are a few centimeters deep: color them by depth, on the same scale as the SCM sinkage legend.
     vis_planet->SetDeformationColoring(deformation, 0.15);
     auto vis_scm = chrono_types::make_shared<ChScmVisualizationVSG>(&terrain);
@@ -302,7 +304,8 @@ int main(int argc, char* argv[]) {
     vis->SetCameraVertical(CameraVerticalDir::Z);
     vis->SetCameraAngleDeg(40.0);
     vis->SetLightIntensity(1.0f);
-    vis->SetLightDirection(1.2, 0.35);
+    vis->SetAmbientLightFraction(0.03f);  // no sky, only what the ground throws back
+    vis->SetLightDirection(1.2, SunElevationAt(place, 0.35));
     vis->Initialize();
 
     // Simulation loop

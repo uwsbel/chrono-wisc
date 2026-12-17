@@ -38,5 +38,9 @@ bool ChScreenSpaceLod::ShouldMerge(const ChLodTile& tile) const {
     return GetPixels(tile) < m_max_pixels / m_merge_ratio;
 }
 
+double ChScreenSpaceLod::GetSplitDistance(const ChLodTile& tile) const {
+    return tile.pixels_per_radian * tile.spacing / m_max_pixels;
+}
+
 }  // namespace planet
 }  // namespace chrono

@@ -30,19 +30,20 @@ namespace planet {
 
 /// Split by distance: a tile splits when the viewpoint comes within `tile_widths` of its own width of it, and merges
 /// back when it retreats to `merge_ratio` times that. Smaller tile_widths keep fewer, coarser tiles; each tile has up
-/// to 64 x 64 cells, so at 1 a tile's vertices are about 1/64 radian apart as seen from where it splits. The coarsest
+/// to 64 x 64 cells, so at 2 a tile's vertices are about 1/128 radian apart as seen from where it splits. The coarsest
 /// tiles have fewer cells and split by their width all the same, so from far away the ground is drawn coarser than
 /// it is near; ChScreenSpaceLod does not have that.
 class CH_PLANET_API ChDistanceLod : public ChLodCriterion {
   public:
     /// Throws std::invalid_argument unless tile_widths is positive and merge_ratio at least 1.
-    explicit ChDistanceLod(double tile_widths = 1.0, double merge_ratio = 1.5);
+    explicit ChDistanceLod(double tile_widths = 2.0, double merge_ratio = 1.1);
 
     double GetTileWidths() const { return m_tile_widths; }
     double GetMergeRatio() const { return m_merge_ratio; }
 
     virtual bool ShouldSplit(const ChLodTile& tile) const override;
     virtual bool ShouldMerge(const ChLodTile& tile) const override;
+    virtual double GetSplitDistance(const ChLodTile& tile) const override;
 
   private:
     double m_tile_widths, m_merge_ratio;

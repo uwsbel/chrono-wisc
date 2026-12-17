@@ -23,9 +23,9 @@ namespace planet {
 
 ChQuaterniond ChRockInstance::GetOrientation() const {
     // Yaw about the local up, then a lean about a horizontal axis. Double trig keeps the quaternion unit.
-    const double halfYawRad = 0.5 * static_cast<double>(yawRad);
-    const double halfTiltRad = 0.5 * static_cast<double>(tiltRad);
-    const double tiltAzimuthRad = static_cast<double>(tiltAzRad);
+    const double halfYawRad = 0.5 * static_cast<double>(yaw);
+    const double halfTiltRad = 0.5 * static_cast<double>(tilt);
+    const double tiltAzimuthRad = static_cast<double>(tilt_azimuth);
     const double sinHalfYaw = std::sin(halfYawRad), cosHalfYaw = std::cos(halfYawRad);
     const double sinHalfTilt = std::sin(halfTiltRad), cosHalfTilt = std::cos(halfTiltRad);
     // The tilt axis is horizontal, perpendicular to the lean azimuth.
@@ -43,7 +43,7 @@ ChQuaterniond ChRockInstance::GetOrientation() const {
 }
 
 double ChRockField::GetCenterRise(const ChRockInstance& rock, double bottom_extent, double total_height) const {
-    return bottom_extent - std::min(0.5 * total_height, rock.buryFrac * total_height);
+    return bottom_extent - std::min(0.5 * total_height, rock.bury_fraction * total_height);
 }
 
 }  // namespace planet

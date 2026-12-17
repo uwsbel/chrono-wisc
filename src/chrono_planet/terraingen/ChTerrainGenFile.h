@@ -27,7 +27,7 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Make TerrainGen terrains nameable in planet terrain files (ReadSurfaceJSON): registers the sampler type
+/// Make TerrainGen terrains nameable in planet terrain files (ChPlanetTerrainFile): registers the sampler type
 /// \code{.json}
 ///   "Sampler": {"Type": "TerrainGen", "Config": "site_terraingen.json", "Default Spacing": 1.0}
 /// \endcode

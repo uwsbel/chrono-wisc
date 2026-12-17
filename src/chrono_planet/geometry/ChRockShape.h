@@ -24,8 +24,8 @@ class CH_PLANET_API ChRockShape {
     /// its vertical extents are measured on; empty, the default: the hull's.
     ChRockShape(std::shared_ptr<ChTriangleMeshConnected> mesh, std::vector<ChVector3d> hull_points, std::vector<ChVector3d> extent_points = {});
 
-    /// Triangle mesh for drawing. All rocks of this shape share it, so do not modify it: set the rock's size as the
-    /// scale of its visual shape.
+    /// Triangle mesh for drawing, with texture coordinates. All rocks of this shape share it, so do not modify it: set
+    /// the rock's size as the scale of its visual shape.
     std::shared_ptr<ChTriangleMeshConnected> GetMesh() const { return m_mesh; }
 
     /// Points of the surface, whose convex hull stands for the rock in contact.
@@ -40,7 +40,7 @@ class CH_PLANET_API ChRockShape {
     std::vector<ChVector3d> m_extent_points;
 };
 
-/// The shapes rocks are drawn from: ChRockInstance::meshId picks one. Start from the default library, from an empty
+/// The shapes rocks are drawn from: ChRockInstance::shape_index picks one. Start from the default library, from an empty
 /// one, or from a copy of either, and add shapes of your own.
 class CH_PLANET_API ChRockShapeLibrary {
   public:

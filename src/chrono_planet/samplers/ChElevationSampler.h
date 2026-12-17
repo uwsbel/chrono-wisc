@@ -54,6 +54,16 @@ class CH_PLANET_API ChElevationSampler {
     /// Heights over a grid (n x n, row-major) sampled at grid.spacing, kNoData where the source has no data. The grid's
     /// longitudes are not wrapped. The default calls GetHeight per sample; override it when grid evaluation is cheaper.
     virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
+
+    /// How fine the source's ground is at a longitude and latitude (degrees): the spacing of samples that would hold
+    /// all it shows there, an angle in degrees, whatever spacing it is then asked at. Relief layers given the source
+    /// (ChCraterLayer, ChBaseReliefLayer) add only what is too small for it to show. Infinite where the source has no
+    /// data or makes no claim, and everywhere by default: the layers then add all they have.
+    virtual double GetResolution(double lon_deg, double lat_deg) const { return std::numeric_limits<double>::infinity(); }
+
+    /// GetResolution over a grid (n x n, row-major). The default calls it per sample; override it when grid evaluation
+    /// is cheaper.
+    virtual void GetResolutionGrid(const ChGeoGrid& grid, std::vector<double>& resolutions) const;
 };
 
 /// @} planet_module

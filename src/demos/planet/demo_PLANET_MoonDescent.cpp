@@ -22,13 +22,16 @@
 // visual shapes the camera renders with the Hapke BRDF. The rover rides a rigid
 // PlanetTerrain collision patch among procedural boulders.
 //
-// Command line: GeoTIFF paths form the DEM stack; with none, the Moon DEM
-// resources shipped with Chrono are used, plus the 64 px/deg global DEM if it
-// is installed (see data/planet/moon/README.md), which gives the descent far
+// Command line: GeoTIFF paths form the DEM stack; with none, the Moon
+// preset's global low resolution and Apollo 17 models are used, downloaded the
+// first time, plus the 64 px/deg global model if it is in the data directory
+// (see data/planet/moon/README.md), which gives the descent far
 // more relief above the landing-site DEM. Flags: --lambert renders with a
 // Lambertian material instead of Hapke, --save writes the camera images to the
 // demo output directory, --no-window skips the camera window, --no-rocks skips
 // the boulder field.
+// A JSON terrain file in their place takes the demo to the site it describes:
+// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
 //
 // =============================================================================
 
@@ -46,6 +49,7 @@
 
 #include "chrono_models/robot/viper/Viper.h"
 
+#include "chrono_planet/ChRockBodies.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChPlanetVisualMesh.h"
 #include "chrono_planet/ChSiteFrame.h"
@@ -61,7 +65,6 @@
 #include "chrono_sensor/filters/ChFilterVisualize.h"
 #include "chrono_sensor/sensors/ChCameraSensor.h"
 
-#include "PlanetBoulderField.h"
 #include "PlanetDemoSetup.h"
 
 using namespace chrono;
@@ -70,9 +73,7 @@ using namespace chrono::sensor;
 using namespace chrono::vehicle;
 using namespace chrono::viper;
 
-// Landing site (Apollo 17 region) and the quadtree zoom the physics surface is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles). From the start altitude the camera sees a cap of
@@ -250,12 +251,11 @@ int main(int argc, char* argv[]) {
     }
 
     // Surface and site frame, one surface for physics and rendering so the wheels ride the rendered ground
-    // The best Moon DEMs installed: the shipped ones alone give the descent only 7.6 km samples down to the
-    // landing-site grid, which is striped by LOLA's ground tracks.
     auto surface = CreateSiteSurface(dems, zoom, root_tile_deg);
     if (!surface)
         return 1;
-    ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDemoSite(dems);
+    ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
     // Multibody system
@@ -278,7 +278,7 @@ int main(int argc, char* argv[]) {
     terrain.SetContactMaterial(ground_mat);
     terrain.Initialize();
     // The ground body gets the family the boulders ignore; a rebuild creates a new body, so this is repeated then.
-    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
 
     // Rover, resting just above the highest ground under its wheels and pointed along the flattest strip of
     // ground ahead of it, since it drives straight: the steepest rise or drop between points half a meter apart
@@ -334,7 +334,7 @@ int main(int argc, char* argv[]) {
     visual_terrain.SetShape(ChPlanetVisualMesh::Shape::SPHERE);
     visual_terrain.SetMaterial(CreateRegolithMaterial(hapke, ChColor(0.7f, 0.7f, 0.7f)));
 
-    PlanetBoulderField boulders(&sys, surface, site, ground_mat, rock_min_radius);
+    ChRockBodies boulders(&sys, surface, site, ground_mat, rock_min_radius);
     boulders.SetVisualMaterial(CreateRegolithMaterial(hapke, ChColor(0.55f, 0.53f, 0.5f)));
     if (use_rocks)
         boulders.Update(chassis->GetPos(), rock_spawn_radius);
@@ -405,7 +405,7 @@ int main(int argc, char* argv[]) {
 
         // Keep the collision patch and the boulder field around the rover
         if (terrain.UpdatePatch(pos))
-            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
         if (use_rocks && step % 200 == 0)
             boulders.Update(pos, rock_spawn_radius);
 

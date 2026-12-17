@@ -32,12 +32,14 @@ namespace planet {
 /// An image of the ground seen from above (aerial or orbital imagery) over a longitude/latitude rectangle, north up:
 /// its left edge at min_lon, its top edge at max_lat, and its pixels evenly spaced in longitude and latitude. A
 /// renderer drapes it over the terrain inside the rectangle; it has no part in the physics. A terrain file names
-/// one under "Imagery" (see ReadGroundImageJSON).
+/// one under "Imagery" (see ChPlanetTerrainFile).
 struct CH_PLANET_API ChGroundImage {
     std::string file;                    ///< image file (JPEG or PNG)
     double min_lon = 0, min_lat = 0;     ///< west and south edges (degrees)
     double max_lon = 0, max_lat = 0;     ///< east and north edges (degrees)
 
+    /// True if there is no image.
+    bool IsEmpty() const { return file.empty(); }
     /// True if a point lies in the rectangle.
     bool Contains(double lon_deg, double lat_deg) const { return lon_deg >= min_lon && lon_deg <= max_lon && lat_deg >= min_lat && lat_deg <= max_lat; }
 };

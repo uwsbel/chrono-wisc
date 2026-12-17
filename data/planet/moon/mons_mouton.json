@@ -1,0 +1,19 @@
+// A level spot near the top of Mons Mouton, 150 km from the Moon's south pole and 6.5 km above the reference sphere,
+// on the Moon preset. NASA chose this mountain for the VIPER rover. Read with chrono::planet::ChPlanetTerrainFile.
+// The Sun never stands more than 6.6 degrees over this horizon.
+{
+    "Name": "Mons Mouton, near the lunar south pole",
+    "Preset": "Moon",
+    "Zoom": 15,
+    "Root Tile Size": 15,
+    "Site": {"Longitude": 35.765, "Latitude": -84.976},
+    "Imagery": {"File": "lroc_color.jpg", "Min Longitude": -180, "Min Latitude": -90, "Max Longitude": 180, "Max Latitude": 90},
+    "Sampler": {
+        "Type": "Rasters",
+        "Sources": [
+            {"Dem": "global_low_res"},
+            {"Dem": "south_pole"},
+            {"Dem": "mons_mouton"}
+        ]
+    }
+}

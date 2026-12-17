@@ -97,6 +97,7 @@
 
 #include "chrono_fsi/sph/ChFsiFluidSystemSPH.h"
 
+#include "chrono_planet/ChRockBodies.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChPlanetVisualMesh.h"
 #include "chrono_planet/ChSiteFrame.h"
@@ -115,7 +116,6 @@
 #include "chrono_sensor/filters/ChFilterVisualize.h"
 #include "chrono_sensor/sensors/ChCameraSensor.h"
 
-#include "PlanetBoulderField.h"
 #include "PlanetDemoSetup.h"
 #include "PlanetDust.h"
 
@@ -407,8 +407,8 @@ inline int RunViperCRMSensor(int argc, char* argv[], const ViperCRMScenario& sce
         auto roughness = ChMoon::RoughnessParams();
         roughness.fine_boost = fine_boost;
         auto chain = chrono_types::make_shared<ChFilterChain>();
-        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(ChMoon::BaseReliefParams()));
-        chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, ChMoon::CraterParams()));
+        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(ChMoon::BaseReliefParams(), surface->GetSampler()));
+        chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, ChMoon::CraterParams(), surface->GetSampler()));
         chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, ChMoon::RockParams()));
         chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, roughness));
         surface->SetFilterChain(chain);
@@ -520,7 +520,7 @@ inline int RunViperCRMSensor(int argc, char* argv[], const ViperCRMScenario& sce
     visual_terrain.SetMorphTime(morph_time);
     visual_terrain.Update(chassis->GetPos(), 0.0);
 
-    PlanetBoulderField boulders(&sys, surface, site, rock_mat, rock_min_radius);
+    ChRockBodies boulders(&sys, surface, site, rock_mat, rock_min_radius);
     boulders.SetVisualMaterial(CreateRegolithMaterial(hapke, ChColor(0.55f, 0.53f, 0.5f)));
     if (use_rocks)
         boulders.Update(chassis->GetPos(), rock_spawn_radius);

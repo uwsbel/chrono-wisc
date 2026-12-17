@@ -496,6 +496,14 @@ vsg::ref_ptr<vsg::Group> ShapeBuilder::CreateTrimeshColAvgShape(std::shared_ptr<
     return scenegraph;
 }
 
+vsg::ref_ptr<vsg::StateGroup> ShapeBuilder::CreatePbrState(std::shared_ptr<ChVisualMaterial> material,
+                                                           bool double_faced,
+                                                           bool wireframe,
+                                                           float wire_width,
+                                                           const ChGroundShadingVSG& ground) {
+    return createPbrStateGroup(m_options, material, double_faced, wireframe, wire_width, ground);
+}
+
 vsg::ref_ptr<vsg::Group> ShapeBuilder::CreateTrimeshPbrMatShape(std::shared_ptr<ChTriangleMeshConnected> mesh,
                                                                 vsg::ref_ptr<vsg::MatrixTransform> transform,
                                                                 const std::vector<ChVisualMaterialSharedPtr>& materials,

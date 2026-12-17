@@ -38,6 +38,8 @@
 // --cpu-raycast forces SCM's CPU ray casting in a build with the SCM GPU backend, --dust has the wheels throw
 // up the soil they loosen as a ChDustField the cameras draw (Vulkan RT only). At VIPER's walking pace the
 // grains barely leave the ground, as they would on the Moon; demo_PLANET_DustRoosterTail shows a faster wheel.
+// A JSON terrain file in their place takes the demo to the site it describes:
+// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
 //
 // =============================================================================
 
@@ -61,6 +63,7 @@
 
 #include "chrono_models/robot/viper/Viper.h"
 
+#include "chrono_planet/ChRockBodies.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChPlanetVisualMesh.h"
 #include "chrono_planet/ChSiteFrame.h"
@@ -79,7 +82,6 @@
 #include "chrono_sensor/filters/ChFilterVisualize.h"
 #include "chrono_sensor/sensors/ChCameraSensor.h"
 
-#include "PlanetBoulderField.h"
 #include "PlanetDust.h"
 #include "PlanetHazardAvoidance.h"
 #include "PlanetDemoSetup.h"
@@ -90,9 +92,7 @@ using namespace chrono::vehicle;
 using namespace chrono::viper;
 using namespace chrono::sensor;
 
-// Landing site (Apollo 17 region) and the quadtree zoom the physics surface is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
 // Quadtree root tile size (deg), ring half-width (tiles), and the range of terrain given to the sensors (m).
@@ -102,9 +102,8 @@ const int view_range_tiles = 4;
 const double terrain_range = 1500.0;
 
 // Terrain detail next to the rover. Below the NAC DTM's 5 m, the ground's relief is the Moon preset's
-// roughness, down to about 3 cm wavelengths; by default the quadtree stops at cells of about 6 cm (zoom 17),
-// which leaves the ground by the rover smooth. max_zoom 19 gives 1.5 cm cells, and a split distance of 2 (in
-// tile widths, ChDistanceLod) lets the cameras, 2 to 5 m from the ground, reach it.
+// roughness, down to about 3 cm wavelengths. max_zoom 19 gives 1.5 cm cells, which show it, and a split distance of
+// 2 (in tile widths, ChDistanceLod) lets the cameras, 2 to 5 m from the ground, reach it.
 const int max_zoom = 19;
 const double split_distance = 2.0;
 // Split tiles ease in over this long (s, ChPlanetVisualMesh::SetMorphTime). At a walking pace the tiles around
@@ -279,7 +278,8 @@ int main(int argc, char* argv[]) {
     auto surface = CreateSiteSurface(dems, zoom, root_tile_deg);
     if (!surface)
         return 1;
-    ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDemoSite(dems);
+    ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
     // The rendered terrain is a view of the physics surface with the soil deformation on top. SCM samples the
@@ -382,7 +382,7 @@ int main(int argc, char* argv[]) {
     visual_terrain.SetMorphTime(morph_time);
     visual_terrain.Update(chassis->GetPos(), 0.0);
 
-    PlanetBoulderField boulders(&sys, surface, site, rock_mat, rock_min_radius);
+    ChRockBodies boulders(&sys, surface, site, rock_mat, rock_min_radius);
     boulders.SetVisualMaterial(CreateRegolithMaterial(hapke, ChColor(0.55f, 0.53f, 0.5f)));
     if (use_rocks)
         boulders.Update(chassis->GetPos(), rock_spawn_radius);

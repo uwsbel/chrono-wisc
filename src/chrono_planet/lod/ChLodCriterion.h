@@ -68,6 +68,13 @@ class CH_PLANET_API ChLodCriterion {
     /// band in which a tile keeps the state it has, so that a viewpoint resting at the threshold does not make it
     /// split and merge over and over.
     virtual bool ShouldMerge(const ChLodTile& tile) const { return !ShouldSplit(tile); }
+
+    /// The distance (m) within which the tile should be split, for a rule that goes by distance alone, the same for
+    /// every tile of a level. A renderer then changes finer tiles to this one's shape as they near that distance, so
+    /// the split cannot be seen. `tile` has the fields that its level and the view decide: level, width, spacing,
+    /// pixels_per_radian and body_radius. Default: 0, for a rule that has no such distance; its tiles are swapped as
+    /// they are.
+    virtual double GetSplitDistance(const ChLodTile& tile) const { return 0; }
 };
 
 /// @} planet_module

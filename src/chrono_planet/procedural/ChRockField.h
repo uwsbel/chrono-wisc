@@ -35,13 +35,13 @@ namespace planet {
 /// One rock on the ground.
 struct CH_PLANET_API ChRockInstance {
     std::uint64_t id = 0;                   ///< stable and unique per rock
-    double lonDeg = 0.0, latDeg = 0.0;      ///< center (degrees)
-    float radiusM = 0.f;                    ///< half the longest axis (m)
-    float yawRad = 0.f;                     ///< spin about the local up
-    float tiltRad = 0.f, tiltAzRad = 0.f;   ///< lean off vertical, and its azimuth
-    float buryFrac = 0.f;                   ///< fraction of the height below ground
-    std::uint16_t meshId = 0;               ///< shape index, for ChRockShapeLibrary::GetShape
-    std::uint8_t sizeClass = 0;             ///< 0 = finest class
+    double lon = 0, lat = 0;                ///< center (degrees)
+    float radius = 0;                       ///< half the longest axis (m)
+    float yaw = 0;                          ///< spin about the local up (rad)
+    float tilt = 0, tilt_azimuth = 0;       ///< lean off vertical, and the direction it leans in (rad)
+    float bury_fraction = 0;                ///< share of the height below ground
+    std::uint16_t shape_index = 0;          ///< its shape, for ChRockShapeLibrary::GetShape
+    std::uint8_t size_class = 0;            ///< 0 for the finest class
 
     /// The rock's yaw and lean, as a rotation in its local east-north-up frame.
     ChQuaterniond GetOrientation() const;

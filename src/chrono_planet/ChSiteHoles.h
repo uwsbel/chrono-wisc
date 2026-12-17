@@ -37,7 +37,8 @@ namespace planet {
 /// along them. New vertices take normals, UVs and colors interpolated across their face, and new faces the
 /// material of the face they come from. Faces wholly outside every rectangle are left as they are. Returns the
 /// number of faces removed or cut.
-CH_PLANET_API size_t CutSiteHoles(ChTriangleMeshConnected& mesh, const std::vector<ChSiteRegion>& holes);
+/// A second shape of the same mesh, with as many vertices and normals, gets new ones at the same places of its faces.
+CH_PLANET_API size_t CutSiteHoles(ChTriangleMeshConnected& mesh, const std::vector<ChSiteRegion>& holes, ChTriangleMeshConnected* second_shape = nullptr);
 
 /// @} planet_module
 

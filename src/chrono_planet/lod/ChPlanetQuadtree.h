@@ -16,8 +16,8 @@
 //
 // =============================================================================
 
-#ifndef CH_PLANET_QUADTREE_STREAM_H
-#define CH_PLANET_QUADTREE_STREAM_H
+#ifndef CH_PLANET_QUADTREE_H
+#define CH_PLANET_QUADTREE_H
 
 #include <memory>
 #include <optional>
@@ -36,6 +36,11 @@ namespace planet {
 
 /// @addtogroup planet_module
 /// @{
+
+/// Distances from the camera (m) between which a tile changes from its own shape to its parent's. Equal if it never does.
+struct ChMorphRange {
+    double start = 0, end = 0;
+};
 
 /// Terrain tiles for rendering: a ring of root tiles around the camera, each refined by its own
 /// quadtree. Child meshes are built synchronously when a tile splits.
@@ -60,7 +65,7 @@ class CH_PLANET_API ChPlanetQuadtree {
     void Update(const ChVector3d& camera);
 
     /// Set the rule by which tiles split into finer ones and merge back (default: ChScreenSpaceLod, a tile splits
-    /// when the distance between its vertices would cover more than 20 pixels of the view). See ChLodCriterion for
+    /// when the distance between its vertices would cover more than 7 pixels of the view). See ChLodCriterion for
     /// the module's rules and for writing one. It takes effect at the next Update. Throws std::invalid_argument if null.
     void SetLodCriterion(std::shared_ptr<const ChLodCriterion> criterion);
     std::shared_ptr<const ChLodCriterion> GetLodCriterion() const;
@@ -71,6 +76,20 @@ class CH_PLANET_API ChPlanetQuadtree {
     /// outside (0, pi) or a height that is not positive.
     void SetViewport(double fov, int viewport_height);
 
+    /// Set where the view looks: the directions within half_angle (radians) of a planet-centered axis. With a field of
+    /// view below 45 degrees, tiles outside the cone, by a margin, are refined only as for 45 degrees: a long lens
+    /// otherwise magnifies the ground all around the camera, and the tiles no one sees fill the memory. Default: every
+    /// direction. Throws std::invalid_argument on a zero axis or a half angle that is not positive.
+    void SetViewCone(const ChVector3d& axis, double half_angle);
+
+    /// Where the vertices of a level's tiles should change to their parent's shape (ChTileVertex::parent_position and
+    /// parent_slope). A renderer that moves them there by their distance from the camera hides the level of detail: a
+    /// tile has its parent's shape when it takes its place or gives it back, and along an edge with a coarser tile.
+    /// No range where the criterion has no split distance (ChLodCriterion::GetSplitDistance).
+    /// The edges match if a tile splits at least two of its widths away; nearer, the far corners of the finer tiles can
+    /// miss a neighbor by part of a level.
+    ChMorphRange GetMorphRange(int level) const;
+
     /// Split every tile above the camera's horizon to at least this zoom (quadtree level below the root tiles),
     /// however far the camera is (default: 0). Root tiles have 2 x 2 cells and each zoom doubles that, up to
     /// 64 x 64, so from far away a minimum zoom keeps the planet from being drawn as a coarse polyhedron: at 3,
@@ -78,13 +97,13 @@ class CH_PLANET_API ChPlanetQuadtree {
     void SetMinZoom(int zoom);
     int GetMinZoom() const;
 
-    /// Never split tiles past this zoom (default: 17). With 15 degree root tiles, cells at zoom 17 are about 5 cm
-    /// across and each zoom halves them; relief layers finer than that, such as regolith roughness, need a
-    /// higher zoom to show up close. Past the zoom a camera gets near enough to split, it has no effect.
+    /// Never split tiles past this zoom (default: 19). With 15 degree root tiles, cells at zoom 19 are about 1.5 cm
+    /// across on the Moon and 5 cm on the Earth, fine enough for regolith roughness to show up close; each zoom less
+    /// doubles them. Past the zoom a camera gets near enough to split, it has no effect.
     void SetMaxZoom(int zoom);
     int GetMaxZoom() const;
 
-    /// Number of resident root tiles.
+    /// Number of resident root tiles. May be called while another thread updates the quadtree.
     int GetNumRootTiles() const;
 
     /// Every leaf tile mesh, in ChTileMesh::id order. A tile whose mesh is rebuilt reappears with a new
@@ -98,7 +117,7 @@ class CH_PLANET_API ChPlanetQuadtree {
     /// region.max_spacing. Returns the number of tiles rebuilt.
     int Invalidate(const ChGeoRegion& region);
 
-    /// Tiles rebuilt so far because their surface changed.
+    /// Tiles rebuilt so far because their surface changed. May be called while another thread updates the quadtree.
     long long GetNumRebuiltTiles() const;
 
     /// A number that changes whenever any tile's mesh set or the root ring changes.

@@ -53,10 +53,10 @@ set(Chrono_PLANET_FILES
     ChGroundImage.h
     ChPlanetSurface.h
     ChPlanetSurface.cpp
-    ChPlanetTerrainFile.h
-    ChPlanetTerrainFile.cpp
     ChPlanetVisualMesh.h
     ChPlanetVisualMesh.cpp
+    ChRockBodies.h
+    ChRockBodies.cpp
     ChSiteFrame.h
     ChSiteHoles.h
     ChSiteHoles.cpp
@@ -64,6 +64,29 @@ set(Chrono_PLANET_FILES
     ChTilePlacement.cpp
 )
 source_group("" FILES ${Chrono_PLANET_FILES})
+
+set(Chrono_PLANET_TERRAIN_FILE_FILES
+    terrain_file/ChPlanetTerrainFactory.h
+    terrain_file/ChPlanetTerrainFactory.cpp
+    terrain_file/ChPlanetTerrainFile.h
+    terrain_file/ChPlanetTerrainFile.cpp
+    terrain_file/ChTerrainFileEntry.h
+    terrain_file/ChTerrainFileEntry.cpp
+    terrain_file/TerrainFileTypes.h
+    terrain_file/TerrainFileTypes.cpp
+)
+source_group("terrain_file" FILES ${Chrono_PLANET_TERRAIN_FILE_FILES})
+
+set(Chrono_PLANET_PAINTERS_FILES
+    painters/ChDeformationPainter.h
+    painters/ChDeformationPainter.cpp
+    painters/ChImagePainter.h
+    painters/ChImagePainter.cpp
+    painters/ChMaterialVariants.h
+    painters/ChMaterialVariants.cpp
+    painters/ChTilePainter.h
+)
+source_group("painters" FILES ${Chrono_PLANET_PAINTERS_FILES})
 
 set(Chrono_PLANET_CORE_FILES
     core/Perlin.h
@@ -83,10 +106,16 @@ set(Chrono_PLANET_SAMPLERS_FILES
 source_group("samplers" FILES ${Chrono_PLANET_SAMPLERS_FILES})
 
 set(Chrono_PLANET_DEM_FILES
+    dem/ChDemCatalog.h
+    dem/ChDemCatalog.cpp
+    dem/ChRasterDownload.h
+    dem/ChRasterDownload.cpp
     dem/ChGeoTiffStack.h
     dem/ChGeoTiffStack.cpp
     dem/GeoTIFFLoader.h
     dem/GeoTIFFLoader.cpp
+    dem/Projection.h
+    dem/Projection.cpp
 )
 source_group("dem" FILES ${Chrono_PLANET_DEM_FILES})
 
@@ -98,6 +127,8 @@ set(Chrono_PLANET_LOD_FILES
     lod/ChScreenSpaceLod.cpp
     lod/ChPlanetQuadtree.h
     lod/ChPlanetQuadtree.cpp
+    lod/ChTileSunlight.h
+    lod/ChTileSunlight.cpp
     lod/ChTileMesh.h
     lod/ChTileMesh.cpp
     lod/ChTileVertex.h
@@ -185,6 +216,7 @@ set_source_files_properties(
     procedural/ChRockLayer.cpp
     procedural/ChRoughnessLayer.cpp
     dem/ChGeoTiffStack.cpp
+    lod/ChTileSunlight.cpp
     lod/TileMeshBuilder.cpp
     PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang>:-fno-math-errno;-fno-trapping-math>"
 )
@@ -197,6 +229,8 @@ add_library(Chrono_planet
     ${Chrono_PLANET_CORE_FILES}
     ${Chrono_PLANET_SAMPLERS_FILES}
     ${Chrono_PLANET_DEM_FILES}
+    ${Chrono_PLANET_TERRAIN_FILE_FILES}
+    ${Chrono_PLANET_PAINTERS_FILES}
     ${Chrono_PLANET_LOD_FILES}
     ${Chrono_PLANET_FILTERS_FILES}
     ${Chrono_PLANET_GEOMETRY_FILES}
@@ -289,13 +323,15 @@ endif()
 # Install files
 #-------------------------------------------------------------------------------
 
-# Public headers only: core/, the tile building behind ChPlanetQuadtree, and the helpers of dem/, procedural/ and
-# geometry/ are internal, and no public header includes them.
+# Public headers only: core/, the tile building behind ChPlanetQuadtree, and the helpers of dem/, procedural/,
+# geometry/ and terrain_file/ are internal, and no public header includes them.
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         DESTINATION include/chrono_planet
         FILES_MATCHING PATTERN "*.h"
         PATTERN "core" EXCLUDE
         PATTERN "GeoTIFFLoader.h" EXCLUDE
+        PATTERN "Projection.h" EXCLUDE
+        PATTERN "TerrainFileTypes.h" EXCLUDE
         PATTERN "FieldGrid.h" EXCLUDE
         PATTERN "SphereLattice.h" EXCLUDE
         PATTERN "QuadtreeTile.h" EXCLUDE
@@ -315,8 +351,15 @@ if(CH_ENABLE_MODULE_VSG)
   set(Chrono_PLANET_VSG_FILES
       visualization/ChPlanetVisualizationVSG.h
       visualization/ChPlanetVisualizationVSG.cpp
-      visualization/ChMeshDrawsVSG.h
-      visualization/ChMeshDrawsVSG.cpp
+      visualization/BackgroundThread.h
+      visualization/BackgroundThread.cpp
+      visualization/ChGroundDetail.h
+      visualization/ChTileDrawsVSG.h
+      visualization/ChTileDrawsVSG.cpp
+      visualization/ChTileLoaderVSG.h
+      visualization/ChTileLoaderVSG.cpp
+      visualization/ChTileNormalsVSG.h
+      visualization/ChTileNormalsVSG.cpp
   )
   source_group("visualization" FILES ${Chrono_PLANET_VSG_FILES})
 

@@ -15,3 +15,9 @@ if(TARGET Chrono_planet_terraingen)
     list(APPEND LIBS Chrono_planet_terraingen)
     build_utests(YES "utest_PLANET_terraingen" "planet" "${LIBS}")
 endif()
+
+# The VSG plugin, where it was built
+if(TARGET Chrono_planet_vsg)
+    list(APPEND LIBS Chrono_planet_vsg)
+    build_utests(YES "utest_PLANET_vsg" "planet" "${LIBS}")
+endif()

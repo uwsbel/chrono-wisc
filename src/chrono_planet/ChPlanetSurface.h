@@ -44,7 +44,7 @@ namespace planet {
 /// Height at a point = the sampler's height (or the fallback's, where the sampler has no data),
 ///                     passed through the filter chain, first filter to last.
 ///
-/// Samplers (ChElevationSampler) produce heights: a GeoTIFF stack, a chain of samplers, or your own.
+/// Samplers (ChElevationSampler) produce heights: a stack of rasters (ChGeoTiffStack), a function, or your own.
 /// Filters (ChSurfaceFilter) transform them: procedural relief layers add craters, rocks and roughness;
 /// other filters scale, clamp or reshape, everywhere or within a region; your own filters plug in the
 /// same way. Presets provide ready-made chains (ChPlanetPreset::CreateFilterChain).
@@ -61,13 +61,13 @@ namespace planet {
 /// \code
 /// ChPlanetBody body("Mars", 3389500.0, 3.721);
 /// auto rasters = chrono_types::make_shared<ChGeoTiffStack>(body);
-/// rasters->AddSource({"mola_global.tif", 0, 4});
-/// rasters->AddSource({"hirise_site.tif", 5, 30});
+/// rasters->AddSource({"mola_global.tif"});        // the ground itself
+/// rasters->AddSource({"hirise_site.tif", true});  // laid over it
 /// auto surface = chrono_types::make_shared<ChPlanetSurface>(body);
 /// surface->SetSampler(rasters);
 /// \endcode
 /// A preset planet (ChPlanetPreset, for example ChMoon) builds a surface in one call, and a terrain file
-/// (ChPlanetTerrainFile.h) describes one without code.
+/// (ChPlanetTerrainFile) describes one without code.
 class CH_PLANET_API ChPlanetSurface {
   public:
     /// Construct a flat surface on the given body, sampled for physics at the given zoom.
@@ -82,7 +82,8 @@ class CH_PLANET_API ChPlanetSurface {
 
     // --- Configuration ---
 
-    /// Set the elevation sampler (null: none, the fallback applies everywhere).
+    /// Set the elevation sampler (null: none, the fallback applies everywhere). Relief layers already in the chain do
+    /// not learn of it: give them the sampler when you make them (ChCraterLayer), or they add what it shows already.
     void SetSampler(std::shared_ptr<ChElevationSampler> sampler) { m_sampler = sampler; }
     std::shared_ptr<ChElevationSampler> GetSampler() const { return m_sampler; }
 

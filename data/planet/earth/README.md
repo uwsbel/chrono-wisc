@@ -3,17 +3,13 @@
 Elevation models used by the Earth preset (`chrono_planet/planets/earth/ChEarth.h`), selected by name from the
 preset's catalog, in code or in a terrain file such as `mdrs.json` here.
 
-| Name | File | Resolution | Extent | Shipped |
+| Name | File | Resolution | Extent | Download |
 |---|---|---|---|---|
-| `mdrs` | `mdrs_3dep_10m.tif` | 1/3 arc-second (about 10 m) | 110.857 W to 110.727 W, 38.357 N to 38.457 N: 11 km around the Mars Desert Research Station near Hanksville, Utah | yes (3 MB) |
+| `mdrs` | `mdrs_3dep_10m.tif` | 1/3 arc-second (about 10 m) | 110.857 W to 110.727 W, 38.357 N to 38.457 N: 11 km around the Mars Desert Research Station near Hanksville, Utah | 4 MB |
 
-`mdrs_3dep_10m.tif` is a crop of the USGS 3D Elevation Program 1/3 arc-second tile `USGS_13_n39w111.tif` (U.S.
-Geological Survey, public domain): float32 heights in meters (NAVD88) on NAD83 longitude and latitude, nodata
--999999. It was cut with
-
-    gdal_translate -projwin -110.857 38.4565 -110.727 38.3565 -co COMPRESS=DEFLATE -co PREDICTOR=3 -co TILED=YES \
-        /vsicurl/https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n39w111/USGS_13_n39w111.tif \
-        mdrs_3dep_10m.tif
+The file is not in the repository. The preset cuts it, when it is first used, out of the USGS 3D Elevation Program's
+1/3 arc-second tile `USGS_13_n39w111.tif` (U.S. Geological Survey, public domain): float32 heights in meters (NAVD88) on
+NAD83 longitude and latitude, nodata -999999.
 
 `mdrs_naip_3m.jpg` (3 MB) is an aerial image of the same rectangle, 4000 x 3077 pixels (about 3 m), north up and
 evenly spaced in longitude and latitude: National Agriculture Imagery Program orthoimagery (USDA and USGS, public

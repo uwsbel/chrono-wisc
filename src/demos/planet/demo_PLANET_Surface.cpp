@@ -24,9 +24,11 @@
 //     compares its finest resident mesh against the physics surface, which is
 //     the agreement PlanetTerrain and the renderer rely on.
 //
-// Command line: GeoTIFF paths form the DEM stack; with none, the Moon DEM
-// resources shipped with Chrono (global low resolution plus the Apollo 17
-// landing site) are used.
+// Command line: GeoTIFF paths form the DEM stack; with none, the Moon
+// preset's global low resolution and Apollo 17 models are used, downloaded the
+// first time.
+// A JSON terrain file in their place takes the demo to the site it describes:
+// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
 //
 // =============================================================================
 
@@ -54,9 +56,7 @@
 using namespace chrono;
 using namespace chrono::planet;
 
-// Landing site (Apollo 17 region) and the quadtree zoom the physics surface is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
 // Survey grid in the site frame: n x n samples at this spacing, centered on the site.
@@ -85,15 +85,16 @@ int main(int argc, char* argv[]) {
     // ---------------------------------------------------------------
     // 1. Elevation at the site across levels of detail
     // ---------------------------------------------------------------
-    std::cout << "\n--- Site " << site_lon << " E, " << site_lat << " N ---\n";
+    const DemoSite place = GetDemoSite(dems);
+    std::cout << "\n--- Site " << place.lon << " E, " << place.lat << " N ---\n";
     std::cout << "DEM stack:\n";
     for (const auto& d : dems)
         std::cout << "  " << d.path << (d.overlay ? "  (overlay)\n" : "  (base)\n");
     if (dems.empty())
-        for (const char* r : {ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE}) {
+        for (const char* r : {ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_SLDEM2015}) {
             const ChMoon moon;
-            const ChGeoTiffSource d = moon.GetDemSource(r);
-            std::cout << "  " << moon.GetDem(r).description << ": " << d.path << (d.overlay ? "  (overlay)\n" : "  (base)\n");
+            const ChGeoTiffSource d = moon.GetDems().GetSource(r);
+            std::cout << "  " << moon.GetDems().GetEntry(r).description << ": " << d.path << (d.overlay ? "  (overlay)\n" : "  (base)\n");
         }
     // One surface at the physics zoom, shared with the quadtree below. Its layers are queried one by one to
     // show how each term changes with zoom.
@@ -110,13 +111,13 @@ int main(int argc, char* argv[]) {
                  "zoom resolves, so finer zooms add finer craters, rock beds and roughness (spacing is the\n"
                  "tile vertex spacing):\n";
     std::cout << std::setprecision(4);
-    const double base = base_layer->GetHeight(site_lon, site_lat, 0);
+    const double base = base_layer->GetHeight(place.lon, place.lat, 0);
     for (int z = 8; z <= 17; ++z) {
         const double spacing = surface->GetSampleSpacingAtZoom(z);
-        const double dem = surface->GetDataElevation(site_lon, site_lat, spacing);
-        const double craters = crater_layer->GetHeight(site_lon, site_lat, spacing);
-        const double beds = rock_layer->GetHeight(site_lon, site_lat, spacing);
-        const double rough = roughness_layer->GetHeight(site_lon, site_lat, spacing);
+        const double dem = surface->GetDataElevation(place.lon, place.lat, spacing);
+        const double craters = crater_layer->GetHeight(place.lon, place.lat, spacing);
+        const double beds = rock_layer->GetHeight(place.lon, place.lat, spacing);
+        const double rough = roughness_layer->GetHeight(place.lon, place.lat, spacing);
         std::cout << "  zoom " << std::setw(2) << z << ": spacing " << std::setw(9)
                   << spacing * surface->GetBody().GetMetersPerDegree() << " m, DEM " << std::setw(11)
                   << (std::isnan(dem) ? 0.0 : dem) << (std::isnan(dem) ? " m (none: procedural fallback)" : " m") << ", base relief "
@@ -124,7 +125,7 @@ int main(int argc, char* argv[]) {
                   << std::setw(7) << beds << " m, roughness " << std::setw(7) << rough << " m\n";
     }
 
-    const ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "\nUsing zoom " << zoom << ": site origin elevation " << site.GetOriginElevation()
               << " m (DEM + every layer at that zoom)\n";
     std::cout << "Procedural roughness RMS slope resolved at this zoom: "
@@ -213,8 +214,8 @@ int main(int argc, char* argv[]) {
     std::vector<int> per_class(rock_layer->GetNumClasses(), 0);
     double covered = 0;
     for (const auto& r : rocks) {
-        ++per_class[r.sizeClass];
-        covered += CH_PI * r.radiusM * r.radiusM;
+        ++per_class[r.size_class];
+        covered += CH_PI * r.radius * r.radius;
     }
     const double area = (2 * half) * (2 * half);
     std::cout << "  " << rocks.size() << " rocks, covering " << 100.0 * covered / area << " % of the area\n";
@@ -226,9 +227,9 @@ int main(int argc, char* argv[]) {
         ChWriterCSV csv(",");
         csv << "id,x,y,z_ground,radius,size_class,yaw_deg,tilt_deg,bury_frac,mesh_id" << std::endl;
         for (const auto& r : rocks) {
-            const ChVector3d p = site.ToLocal(r.lonDeg, r.latDeg, surface->GetElevation(r.lonDeg, r.latDeg));
-            csv << r.id << p.x() << p.y() << p.z() << r.radiusM << static_cast<int>(r.sizeClass)
-                << r.yawRad * CH_RAD_TO_DEG << r.tiltRad * CH_RAD_TO_DEG << r.buryFrac << r.meshId << std::endl;
+            const ChVector3d p = site.ToLocal(r.lon, r.lat, surface->GetElevation(r.lon, r.lat));
+            csv << r.id << p.x() << p.y() << p.z() << r.radius << static_cast<int>(r.size_class)
+                << r.yaw * CH_RAD_TO_DEG << r.tilt * CH_RAD_TO_DEG << r.bury_fraction << r.shape_index << std::endl;
         }
         csv.WriteToFile(out_dir + "/rocks.csv");
         std::cout << "  wrote " << out_dir << "/rocks.csv\n";
@@ -278,7 +279,7 @@ int main(int argc, char* argv[]) {
     {
         ChPlanetQuadtree world(surface, view_range_tiles);
         // One update builds all terrain required at this camera position.
-        const ChVector3d cam = surface->GetBody().ToCartesian(site_lon, site_lat, site.GetOriginElevation() + 2.0);
+        const ChVector3d cam = surface->GetBody().ToCartesian(place.lon, place.lat, site.GetOriginElevation() + 2.0);
         world.Update(cam);
         std::cout << "  " << world.GetNumRootTiles() << " root tiles, "
                   << world.GetMeshes().size() << " leaf meshes resident\n";

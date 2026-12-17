@@ -19,7 +19,11 @@
 #ifndef CH_BASE_RELIEF_LAYER_H
 #define CH_BASE_RELIEF_LAYER_H
 
+#include <memory>
+#include <vector>
+
 #include "chrono_planet/procedural/ChReliefLayer.h"
+#include "chrono_planet/samplers/ChElevationSampler.h"
 
 namespace chrono {
 namespace planet {
@@ -36,7 +40,10 @@ class CH_PLANET_API ChBaseReliefLayer : public ChReliefLayer {
         double amplitude = 0;   ///< peak height, roughly (m)
     };
 
-    explicit ChBaseReliefLayer(const Params& params);
+    /// `data` is the elevation source the swell goes over: where that shows features as broad as the swell's
+    /// (ChElevationSampler::GetResolution), it has the ground's own swell, and none is added. Null, the default: the
+    /// swell is added everywhere.
+    explicit ChBaseReliefLayer(const Params& params, std::shared_ptr<const ChElevationSampler> data = nullptr);
 
     const Params& GetParams() const { return m_params; }
 
@@ -44,7 +51,11 @@ class CH_PLANET_API ChBaseReliefLayer : public ChReliefLayer {
     virtual void AddToGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
 
   private:
+    // The share of the swell to add to ground of a resolution (degrees).
+    double ShareMissing(double resolution_deg) const;
+
     Params m_params;
+    std::shared_ptr<const ChElevationSampler> m_data;
 };
 
 /// @} planet_module

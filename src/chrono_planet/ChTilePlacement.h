@@ -21,6 +21,7 @@
 
 #include <memory>
 
+#include "chrono/core/ChFrame.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 
 #include "chrono_planet/ChApiPlanet.h"
@@ -54,18 +55,24 @@ class CH_PLANET_API ChTilePlacement {
     /// Planet-centered position of a point in the system's frame.
     ChVector3d ToPlanet(const ChVector3d& p) const;
 
+    /// For tiles placed as SPHERE: the frame to draw them in so that the round planet touches the site's flat frame, where
+    /// physics has the ground, under the point `p` of it instead of at the origin. With the camera at `p`, the ground
+    /// about it is where SITE places it, to within d^2 / 2R at a distance d from the camera, however far that is from
+    /// the site.
+    ChFrame<> RollTo(const ChVector3d& p) const;
+
     /// A tile in the system's frame: its vertices, in the tile's order, with normals and UVs, and its triangles (grid
     /// and skirts) counter-clockwise seen from outside. `morph` blends the vertices from the parent tile's shape (0)
     /// to the tile's own (1). The mesh is empty for a tile that SITE cannot show, on the far side of the body across
     /// the meridian opposite the site.
     std::shared_ptr<ChTriangleMeshConnected> BuildMesh(const ChTileMesh& tile, double morph = 1.0) const;
 
+    /// Components in the system's frame of a direction given planet-centered, for tiles placed as SPHERE.
+    ChVector3d ToOriginAxes(const ChVector3d& v) const { return ChVector3d(Vdot(v, m_east), Vdot(v, m_north), Vdot(v, m_up)); }
+
   private:
     /// Whether a tile's vertices lie at both ends of the site's flat map.
     bool SpansSiteMap(const ChTileMesh& tile, const std::vector<ChVector3d>& vertices) const;
-
-    /// Components of a planet-centered direction along the axes at the site origin.
-    ChVector3d ToOriginAxes(const ChVector3d& v) const { return ChVector3d(Vdot(v, m_east), Vdot(v, m_north), Vdot(v, m_up)); }
 
     ChSiteFrame m_site;
     Shape m_shape;

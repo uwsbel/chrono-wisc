@@ -15,6 +15,7 @@
 #include "chrono/core/ChDataPath.h"
 #include "chrono/core/ChTypes.h"
 
+#include "chrono_planet/dem/ChRasterDownload.h"
 #include "chrono_planet/filters/ChFilterChain.h"
 #include "chrono_planet/planets/earth/ChEarth.h"
 #include "chrono_planet/samplers/ChNoiseElevation.h"
@@ -23,8 +24,11 @@ namespace chrono {
 namespace planet {
 
 ChEarth::ChEarth() {
-    SetDataDir(GetChronoDataFile("planet/earth/"));
-    AddDem({DEM_MDRS, "mdrs_3dep_10m.tif", false, "USGS 3DEP, about 10 m, 11 km around the Mars Desert Research Station, Utah"});
+    GetDems().SetDirectory(GetChronoDataFile("planet/earth/"));
+    ChDemEntry mdrs{DEM_MDRS, "mdrs_3dep_10m.tif", false, "USGS 3DEP, about 10 m, 11 km around the Mars Desert Research Station, Utah"};
+    mdrs.download = ChRasterDownload("https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n39w111/USGS_13_n39w111.tif",
+                                     {"-projwin", "-110.857", "38.4565", "-110.727", "38.3565"});
+    GetDems().Add(mdrs);
 }
 
 ChPlanetBody ChEarth::GetBody() const {
@@ -77,11 +81,11 @@ std::shared_ptr<ChElevationSampler> ChEarth::CreateFallback() const {
     return chrono_types::make_shared<ChNoiseElevation>(1.0, 0.1);
 }
 
-std::shared_ptr<ChFilterChain> ChEarth::CreateFilterChain() const {
+std::shared_ptr<ChFilterChain> ChEarth::CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const {
     const ChPlanetBody body = GetBody();
     auto chain = chrono_types::make_shared<ChFilterChain>();
     for (const auto& swell : SwellParams())
-        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(swell));
+        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(swell, data));
     chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, HillParams()));
     chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, RockParams()));
     chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, RoughnessParams()));

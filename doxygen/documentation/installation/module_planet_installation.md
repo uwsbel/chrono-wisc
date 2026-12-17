@@ -90,22 +90,23 @@ This builds the `Chrono_planet_terraingen` library and its unit tests, and lets
 the planet demos read terrain files that name a TerrainGen terrain. The
 adapters are written against TerrainGen 0.3.0, whose API is not yet stable.
 
-## Elevation data for the Moon
+## Elevation data
 
-The Moon preset ships two LOLA elevation models in `data/planet/moon`, and
-knows one more that is too large for the repository. Code selects them with
-their names in the preset's catalog, for example
-`ChMoon().CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE})`:
+Elevation models are not part of the Chrono repository. The Moon and Earth presets
+know where theirs come from, and download one to the data directory (of the build or
+install tree) when it is first used, a few megabytes for most. This needs a GDAL
+built with curl, as its packages usually are, and permission to write to that directory.
 
-- `ChMoon::DEM_GLOBAL_LOW_RES` (`ldem_4_global.tif`, shipped): global, 4 pixels per degree
-- `ChMoon::DEM_APOLLO17_LANDING_SITE` (`ldem_1024_apollo_region.tif`, shipped): the
-  Apollo 17 region, 1024 pixels per degree
-- `ChMoon::DEM_GLOBAL` (`ldem_64_fixed.tif`, not shipped): global, 64 pixels per degree.
-  To use it, place the file in `data/planet/moon/` before configuring, or in
-  the build tree's copy of the data directory.
+For a machine that will be offline, run a demo or call `ChDemCatalog::Fetch` while it is online,
+or copy the files from another machine:
 
-See `data/planet/moon/README.md` for details. Any other DEM can be passed on
-a demo's command line instead.
+~~~{.cpp}
+ChMoon().GetDems().Fetch(ChMoon::DEM_MONS_MOUTON);
+~~~
+
+To share them among build trees, keep them in `data/planet` of the source tree, where
+git ignores them and CMake copies them to each build. See `data/planet/moon/README.md`
+for the models. Any other DEM can be passed on a demo's command line instead.
 
 
 ## Using it from your own project
@@ -130,8 +131,10 @@ template to copy.
 - Look at the C++ source of [demos](@ref tutorial_root) to learn how to use the functions of this module.
 
 All demos run on the Moon preset. GeoTIFF paths on the command line form the
-DEM stack for both physics and rendering. With none, the shipped Moon DEM
-resources are used (`GLOBAL_LOW_RES` and `APOLLO17_LANDING_SITE`).
+DEM stack for both physics and rendering. With none, they use the models
+`GLOBAL_LOW_RES` and `APOLLO17_SLDEM2015`. A terrain file
+takes a demo to another site: `data/planet/moon/mons_mouton.json` to a mountain
+near the Moon's south pole.
 
 Headless (only `CH_ENABLE_MODULE_PLANET` and `CH_ENABLE_MODULE_VEHICLE`):
 
@@ -152,6 +155,11 @@ terrain" panel with a wireframe checkbox and tile counts:
 - `demo_PLANET_Flyover`: a scripted camera descends from a few kilometers up
   onto the site and circles it, with an overlay of the quadtree state. Pass
   `--wireframe` to watch the level of detail change.
+- `demo_PLANET_ArtemisFlyby`: the Moon's far south as the crew of Artemis II saw
+  it on 6 April 2026, along Orion's path and under the Sun of that day. It stops
+  at three of their photographs, named in the overlay, with the same lens and
+  aim; `--photo 1` to `--photo 3` stays at one. Orion saw no farther than about
+  80 degrees south. It uses the 64 px/deg global model if that is in the data directory.
 - `demo_PLANET_Viper_Rigid`: the VIPER rover drives an S-curve over a
   `PlanetTerrain` patch that is rebuilt as it moves, through a field of
   procedural boulders spawned around it as fixed collision bodies. The overlay
@@ -166,7 +174,7 @@ terrain" panel with a wireframe checkbox and tile counts:
   cratered, rocky ground under Mars gravity, on a rigid patch that follows it.
   Pass a JSON terrain file or elevation rasters to drive on real terrain.
 - `demo_PLANET_Earth_HMMWV` (also needs `CH_ENABLE_MODULE_VEHICLE_MODELS`): an
-  HMMWV at the Mars Desert Research Station in Utah, on the shipped USGS
+  HMMWV at the Mars Desert Research Station in Utah, on the USGS
   elevation model of the site under an aerial image of it, as the terrain file
   `data/planet/earth/mdrs.json` describes. It drives itself on a slow weave;
   `--keyboard` hands it to you, and `--procedural` uses the Earth preset's
@@ -176,8 +184,5 @@ terrain" panel with a wireframe checkbox and tile counts:
   the standard Chrono::Vehicle visual system with the terrain plugin attached.
   This shows a `PlanetTerrain` used like any other `ChTerrain`.
 
-The boulder helper the rover and vehicle demos share, `PlanetBoulderField.h`,
-shows how to turn the surface's `ChRockLayer` instances into Chrono bodies:
-each rock's `ChRockShape` gives the mesh to draw and the points of its convex
-collision hull, both scaled by the rock's radius and placed on the rock bed the
-surface already carries.
+The rover and vehicle demos put the surface's rocks in front of the wheels with
+`ChRockBodies`, which makes Chrono bodies of them as the vehicle comes near.

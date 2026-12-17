@@ -1,5 +1,34 @@
 {
     "schema_version": 1,
     "body": {"type": "sphere", "radius_m": 1737400},
-    "layers": [{"type": "craters"}, {"type": "boulders"}]
+    "source": {
+        "type": "synthetic",
+        "stack": [
+            {"seed": 6, "wavelength_m": 60000, "amplitude_m": 3500, "octaves": 10, "hurst": 0.85}
+        ]
+    },
+    "layers": [
+        {
+            "type": "craters",
+            "density": {"type": "minimum", "distributions": [{"type": "production_surface", "age_gyr": 3.9}, {"type": "hartmann"}]},
+            "max_diameter_m": 60000,
+            "profile": {"type": "complex"},
+            "apply": {
+                "irregularity": {"enabled": true},
+                "texture": {"wall_streaks": 0.01, "ejecta": 0.3}
+            }
+        },
+        {
+            "type": "craters",
+            "seed": 2,
+            "density": {"type": "hartmann"},
+            "ages": {"type": "freshness"},
+            "degradation": {"type": "freshness"},
+            "min_diameter_m": 0.4,
+            "max_diameter_m": 2.5,
+            "apply": {"irregularity": {"enabled": true}}
+        },
+        {"type": "roughness", "rms_slope": 0.08, "hurst": 0.8, "max_wavelength_m": 8, "min_wavelength_m": 0.03},
+        {"type": "boulders", "relief": "shape"}
+    ]
 }

@@ -27,7 +27,7 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Base class for a cumulative size-frequency distribution: how many features (craters) at least a given size lie
+/// Base class for a cumulative size-frequency distribution: how many features (craters, rocks) at least a given size lie
 /// on a unit of ground. It is the form crater counts are published in, so a distribution taken from the literature
 /// can be given to a layer as it stands. Derive from this class for one of your own; it must be a pure function of
 /// the diameter, falling as the diameter grows, and safe to call from several threads.

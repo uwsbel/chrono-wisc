@@ -32,6 +32,8 @@
 #include "chrono/geometry/ChSurface.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 
+#include "chrono_vsg/utils/ChShaderUtilsVSG.h"
+
 namespace chrono {
 namespace vsg3d {
 
@@ -65,6 +67,14 @@ class CH_VSG_API ShapeBuilder : public vsg::Inherit<vsg::Object, ShapeBuilder> {
                                                    bool double_faced = true,
                                                    bool wireframe = false,
                                                    float wire_width = 1);
+
+    /// State with no geometry, to draw any number of meshes of one material: see createPbrStateGroup for the arrays they
+    /// need. It is not compiled (see ChVisualSystemVSG::CompileNode).
+    vsg::ref_ptr<vsg::StateGroup> CreatePbrState(std::shared_ptr<ChVisualMaterial> material,
+                                                 bool double_faced = true,
+                                                 bool wireframe = false,
+                                                 float wire_width = 1,
+                                                 const ChGroundShadingVSG& ground = {});
 
     vsg::ref_ptr<vsg::Group> CreateTrimeshPbrMatShape(std::shared_ptr<ChTriangleMeshConnected> mesh,
                                                       vsg::ref_ptr<vsg::MatrixTransform> transform,
@@ -127,13 +137,6 @@ class CH_VSG_API ShapeBuilder : public vsg::Inherit<vsg::Object, ShapeBuilder> {
     vsg::ref_ptr<vsg::Group> CreateGrid(double ustep, double vstep, int nu, int nv, ChCoordsys<> pos, ChColor col);
 
     void assignCompileTraversal(vsg::ref_ptr<vsg::CompileTraversal> ct);
-
-    /// Compile a node built after the visual system was initialized, such as geometry a plugin adds under state it
-    /// built earlier, so it can be drawn. The Create* functions compile what they build themselves.
-    void CompileNode(vsg::ref_ptr<vsg::Object> node) {
-        if (m_compileTraversal)
-            m_compileTraversal->compile(node);
-    }
 
   private:
     struct ShapeData {

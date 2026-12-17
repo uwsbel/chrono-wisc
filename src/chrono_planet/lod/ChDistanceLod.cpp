@@ -25,11 +25,15 @@ ChDistanceLod::ChDistanceLod(double tile_widths, double merge_ratio) : m_tile_wi
 }
 
 bool ChDistanceLod::ShouldSplit(const ChLodTile& tile) const {
-    return tile.distance < m_tile_widths * tile.width;
+    return tile.distance < GetSplitDistance(tile);
 }
 
 bool ChDistanceLod::ShouldMerge(const ChLodTile& tile) const {
-    return tile.distance > m_tile_widths * tile.width * m_merge_ratio;
+    return tile.distance > GetSplitDistance(tile) * m_merge_ratio;
+}
+
+double ChDistanceLod::GetSplitDistance(const ChLodTile& tile) const {
+    return m_tile_widths * tile.width;
 }
 
 }  // namespace planet

@@ -1,12 +1,13 @@
 #version 450
 #extension GL_ARB_separate_shader_objects : enable
-#pragma import_defines (VSG_TEXTURECOORD_0, VSG_TEXTURECOORD_1, VSG_TEXTURECOORD_2, VSG_TEXTURECOORD_3, VSG_POINT_SPRITE, VSG_DIFFUSE_MAP, VSG_GREYSCALE_DIFFUSE_MAP, VSG_DETAIL_MAP, VSG_EMISSIVE_MAP, VSG_LIGHTMAP_MAP, VSG_NORMAL_MAP, VSG_METALLROUGHNESS_MAP, VSG_SPECULAR_MAP, VSG_TWO_SIDED_LIGHTING, VSG_WORKFLOW_SPECGLOSS, VSG_SHADOWS_PCSS, VSG_SHADOWS_SOFT, VSG_SHADOWS_HARD, SHADOWMAP_DEBUG, VSG_ALPHA_TEST)
+#pragma import_defines (VSG_TEXTURECOORD_0, VSG_TEXTURECOORD_1, VSG_TEXTURECOORD_2, VSG_TEXTURECOORD_3, VSG_POINT_SPRITE, VSG_DIFFUSE_MAP, VSG_GREYSCALE_DIFFUSE_MAP, VSG_DETAIL_MAP, VSG_EMISSIVE_MAP, VSG_LIGHTMAP_MAP, VSG_NORMAL_MAP, VSG_METALLROUGHNESS_MAP, VSG_SPECULAR_MAP, VSG_TWO_SIDED_LIGHTING, VSG_WORKFLOW_SPECGLOSS, VSG_SHADOWS_PCSS, VSG_SHADOWS_SOFT, VSG_SHADOWS_HARD, SHADOWMAP_DEBUG, VSG_ALPHA_TEST, VSG_SURFACE_DETAIL, VSG_TILE_NORMAL_MAP)
 
 // define by default for backwards compatibility
 #define VSG_SHADOWS_HARD
 
 #define VIEW_DESCRIPTOR_SET 0
 #define MATERIAL_DESCRIPTOR_SET 1
+#define TILE_DESCRIPTOR_SET 2
 
 #if defined(VSG_TEXTURECOORD_3)
     #define VSG_TEXCOORD_COUNT 4
@@ -83,11 +84,26 @@ layout(set = VIEW_DESCRIPTOR_SET, binding = 0) uniform LightData
     vec4 values[lightDataSize];
 } lightData;
 
+#if defined(VSG_SURFACE_DETAIL) || defined(VSG_TILE_NORMAL_MAP)
+layout(push_constant) uniform PushConstants {
+    mat4 projection;
+    mat4 modelView;
+} pc;
+#endif
+
 layout(location = 0) in vec3 eyePos;
 layout(location = 1) in vec3 normalDir;
 layout(location = 2) in vec4 vertexColor;
 layout(location = 3) in vec2 texCoord[VSG_TEXCOORD_COUNT];
 layout(location = 6) in vec3 viewDir;
+#ifdef VSG_SURFACE_DETAIL
+layout(location = 7) in vec3 modelPos;
+layout(location = 8) in float detailFlattening;
+#endif
+#ifdef VSG_TILE_NORMAL_MAP
+layout(location = 9) in vec4 tileNormalCoord;  // place in the map, share of the mesh's own normal, morph
+layout(set = TILE_DESCRIPTOR_SET, binding = 0) uniform sampler2D tileNormalMap;
+#endif
 
 layout(location = 0) out vec4 outColor;
 
@@ -125,6 +141,21 @@ float pow5(const in float value)
 // include the calculateShadowCoverageForDirectionalLight(..) implementation
 #include "shadows.glsl"
 
+#ifdef VSG_SURFACE_DETAIL
+// include the surfaceDetail(..) implementation
+#include "surface_detail.glsl"
+#endif
+
+#ifdef VSG_TILE_NORMAL_MAP
+// The normal at this fragment, and the share of the Sun seen from there. The second level of the map is the first of the
+// parent tile's: a tile in its parent's shape is held to that or a coarser one.
+vec4 tileTexel()
+{
+    float level = textureQueryLod(tileNormalMap, tileNormalCoord.xy).y;
+    return texture(tileNormalMap, tileNormalCoord.xy, max(tileNormalCoord.w - level, 0.0));
+}
+#endif
+
 // Find the normal for this fragment, pulling either from a predefined normal map
 // or from the interpolated mesh normal and tangent attributes.
 vec3 getNormal()
@@ -147,6 +178,10 @@ vec3 getNormal()
     mat3 TBN = mat3(T, B, N);
 
     result = normalize(TBN * tangentNormal);
+#elif defined(VSG_TILE_NORMAL_MAP)
+    // Normals in the frame of the mesh
+    vec3 mapNormal = tileTexel().xyz * 2.0 - 1.0;
+    result = normalize(mix(normalize(mat3(pc.modelView) * mapNormal), normalize(normalDir), tileNormalCoord.z));
 #else
     result = normalize(normalDir);
 #endif
@@ -354,6 +389,11 @@ void main()
 #endif
 
 
+#ifdef VSG_SURFACE_DETAIL
+    vec3 detailNormal;
+    surfaceDetail(baseColor.rgb, detailNormal);
+#endif
+
 #ifdef VSG_ALPHA_TEST
     if (pbr.alphaMask == 1.0f && baseColor.a < pbr.alphaMaskCutoff) discard;
 #endif
@@ -415,6 +455,9 @@ void main()
     vec3 specularEnvironmentR90 = vec3(1.0, 1.0, 1.0) * reflectance90;
 
     vec3 n = getNormal();
+#ifdef VSG_SURFACE_DETAIL
+    n = normalize(n + detailNormal);
+#endif
     vec3 v = normalize(viewDir);    // Vector from surface point to camera
 
     float shininess = 100.0f;
@@ -471,6 +514,10 @@ void main()
             }
             else
                 lightDataIndex++;
+
+#ifdef VSG_TILE_NORMAL_MAP
+            intensity *= tileTexel().a;
+#endif
 
             // if light is too shadowed to effect the rendering skip it
             if (intensity < intensityMinimum ) continue;

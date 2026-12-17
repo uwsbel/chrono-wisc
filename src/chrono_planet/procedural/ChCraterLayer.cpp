@@ -78,6 +78,7 @@ struct OctaveInfo {
 // Parameters with their derived per-octave tables.
 struct ChCraterLayer::Model {
     Params params;
+    std::shared_ptr<const ChElevationSampler> data;   // the ground the craters go on, or null
     double kmPerDeg;
     std::vector<OctaveInfo> octaves;
 
@@ -121,11 +122,11 @@ struct CraterInstance {
         field::lonLatOfDirection(info.lattice.direction(face, column + m.hash(gx, gy, octaveIndex * 13 + 2), row + m.hash(gx, gy, octaveIndex * 13 + 3)), crater.centerLonDeg,
                                  crater.centerLatDeg);
         crater.nominalRadiusKm = 0.5 * classDiameterKm * (info.smallestFraction + info.fractionSpan * m.hash(gx, gy, octaveIndex * 13 + 4));
+        const double diameterKm = 2.0 * crater.nominalRadiusKm;
         const double ageSample = m.hash(gx, gy, octaveIndex * 13 + 5);
         crater.age = 1.0 - (1.0 - ageSample) * (1.0 - ageSample);   // skewed old
         crater.preservationFactor = 1.0 - 0.85 * crater.age;
         // Depth and rim height from power laws in diameter, after Pike (1977).
-        const double diameterKm = 2.0 * crater.nominalRadiusKm;
         crater.isComplex = diameterKm >= p.complex_diameter_km;
         // A small crater's share of a simple crater's depth and rim: 1 from shallow_below_km up
         double shallow = 1.0;
@@ -155,6 +156,17 @@ struct CraterInstance {
         crater.baseRimWidthFraction = 0.08 + 0.17 * crater.age;
         crater.reachKm = std::min(kEjectaQ * crater.nominalRadiusKm, kReachQ * crater.nominalRadiusKm * outlineMax);
         return crater;
+    }
+
+    // Takes off the crater what the elevation data shows of it already, judged at its center, so that a crater is cut
+    // through nowhere. False if nothing is left. Apart from make, since it asks the data: only for craters that count.
+    [[nodiscard]] bool leaveOutWhatDataShows(const Model& m) {
+        if (!m.data)
+            return true;
+        const double missing = field::shareMissing(2.0 * nominalRadiusKm / m.kmPerDeg, m.data->GetResolution(centerLonDeg, centerLatDeg));
+        depthKm *= missing;
+        rimKm *= missing;
+        return missing > 0.0;
     }
 
     [[nodiscard]] double reliefKmAtOffset(double offsetEastKm, double offsetNorthKm, double spacingKm) const {
@@ -205,7 +217,7 @@ std::vector<OctaveCraters> instantiate(const Model& m, double originLonDeg, doub
         octaveInfo.scale = 1000.0 * fade;
         const OctaveInfo& info = m.octave(octaveIndex);
         info.lattice.forEachCellInCap(middle, radius + info.reachRad, [&](int face, int column, int row) {
-            if (auto crater = CraterInstance::make(face, column, row, octaveIndex, m)) {
+            if (auto crater = CraterInstance::make(face, column, row, octaveIndex, m); crater && crater->leaveOutWhatDataShows(m)) {
                 // The grid's longitudes run on from its first, past 180 if need be: the crater's the same
                 crater->centerLonDeg += 360.0 * std::round((middleLonDeg - crater->centerLonDeg) / 360.0);
                 octaveInfo.craters.push_back(*crater);
@@ -256,7 +268,7 @@ void addCraterRows(const Model& m, const ChGeoGrid& grid, field::RowRange rows,
 
 // -----------------------------------------------------------------------------
 
-ChCraterLayer::ChCraterLayer(const ChPlanetBody& body, const Params& params) {
+ChCraterLayer::ChCraterLayer(const ChPlanetBody& body, const Params& params, std::shared_ptr<const ChElevationSampler> data) {
     const auto& d = params.diameters_km;
     if (params.distribution ? !params.densities.empty() : d.size() != params.densities.size())
         throw std::invalid_argument("ChCraterLayer: densities must be as many as diameters_km, or empty with a distribution");
@@ -274,6 +286,7 @@ ChCraterLayer::ChCraterLayer(const ChPlanetBody& body, const Params& params) {
 
     auto model = std::make_unique<Model>();
     model->params = params;
+    model->data = std::move(data);
     model->kmPerDeg = body.GetMetersPerDegree() / 1000.0;
     for (size_t i = 0; i < d.size(); ++i) {
         OctaveInfo o;
@@ -329,7 +342,7 @@ std::vector<ChCraterInstance> ChCraterLayer::Query(double minLon, double minLat,
         {
             info.lattice.forEachCellInCap(middle, radius, [&](int face, int column, int row) {
                 auto crater = CraterInstance::make(face, column, row, octaveIndex, m);
-                if (!crater)
+                if (!crater || !crater->leaveOutWhatDataShows(m))
                     return;
                 // The rectangle's longitudes may run past 180: the crater's the same
                 crater->centerLonDeg += 360.0 * std::round((0.5 * (minLon + maxLon) - crater->centerLonDeg) / 360.0);
@@ -337,14 +350,14 @@ std::vector<ChCraterInstance> ChCraterLayer::Query(double minLon, double minLat,
                     crater->centerLatDeg >= maxLat)
                     return;
                 ChCraterInstance c;
-                c.lonDeg = crater->centerLonDeg;
-                c.latDeg = crater->centerLatDeg;
-                c.diameterM = 2000.0 * crater->nominalRadiusKm;
-                c.depthM = 1000.0 * crater->depthKm;
-                c.rimM = 1000.0 * crater->rimKm;
-                c.isComplex = crater->isComplex;
+                c.lon = crater->centerLonDeg;
+                c.lat = crater->centerLatDeg;
+                c.diameter = 2000.0 * crater->nominalRadiusKm;
+                c.depth = 1000.0 * crater->depthKm;
+                c.rim_height = 1000.0 * crater->rimKm;
+                c.is_complex = crater->isComplex;
                 c.freshness = crater->preservationFactor;
-                if (c.diameterM >= minDiameter)
+                if (c.diameter >= minDiameter)
                     out.push_back(c);
             });
         }
@@ -368,14 +381,14 @@ double ChCraterLayer::GetHeight(double lonDeg, double latDeg, double sampleSpaci
         // The cells that hold a point as near as a crater of the class reaches
         const OctaveInfo& info = m.octave(octaveIndex);
         info.lattice.forEachCellInCap(here, info.reachRad, [&](int face, int column, int row) {
-            const auto candidate = CraterInstance::make(face, column, row, octaveIndex, m);
+            auto candidate = CraterInstance::make(face, column, row, octaveIndex, m);
             if (!candidate) {
                 return;
             }
-            const CraterInstance& crater = *candidate;
+            CraterInstance& crater = *candidate;
             const double dLon = util::wrapLongitude(lonDeg - crater.centerLonDeg);
             const double offsetEastKm = dLon * cosLat * kKmPerDeg, offsetNorthKm = (latDeg - crater.centerLatDeg) * kKmPerDeg;
-            if (offsetEastKm * offsetEastKm + offsetNorthKm * offsetNorthKm < crater.reachKm * crater.reachKm) {
+            if (offsetEastKm * offsetEastKm + offsetNorthKm * offsetNorthKm < crater.reachKm * crater.reachKm && crater.leaveOutWhatDataShows(m)) {
                 reliefM += crater.reliefKmAtOffset(offsetEastKm, offsetNorthKm, spacingKm) * 1000.0 * fade;
             }
         });

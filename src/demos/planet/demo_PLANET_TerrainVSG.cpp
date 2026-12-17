@@ -15,8 +15,10 @@
 // Quadtree planetary terrain in a VSG window: a ball drops onto a rigid
 // PlanetTerrain patch while the ChPlanetVisualizationVSG plugin streams the
 // quadtree tiles around the camera, on the Moon preset. GeoTIFF paths on the
-// command line form the DEM stack; with none, the Moon DEM resources shipped
-// with Chrono (global low resolution plus the Apollo 17 landing site) are used.
+// command line form the DEM stack; with none, the Moon preset's global low
+// resolution and Apollo 17 models are used, downloaded the first time.
+// A JSON terrain file in their place takes the demo to the site it describes:
+// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
 //
 // =============================================================================
 
@@ -42,9 +44,7 @@ using namespace chrono;
 using namespace chrono::planet;
 using namespace chrono::vehicle;
 
-// Landing site (Apollo 17 region) and the quadtree zoom the physics surface is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles), as the interactive renderer uses.
@@ -65,7 +65,8 @@ int main(int argc, char* argv[]) {
     auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
     if (!surface)
         return 1;
-    const ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDemoSite(dems);
+    const ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
 
     ChSystemNSC sys;
@@ -86,6 +87,7 @@ int main(int argc, char* argv[]) {
     sys.Add(ball);
 
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
+    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
 
     auto vis = chrono_types::make_shared<vsg3d::ChVisualSystemVSG>();
     vis->AttachSystem(&sys);
@@ -97,7 +99,8 @@ int main(int argc, char* argv[]) {
     vis->SetCameraVertical(CameraVerticalDir::Z);
     vis->SetCameraAngleDeg(40.0);
     vis->SetLightIntensity(1.0f);
-    vis->SetLightDirection(1.2, 0.5);
+    vis->SetAmbientLightFraction(0.03f);  // no sky, only what the ground throws back
+    vis->SetLightDirection(1.2, SunElevationAt(place, 0.5));
     vis->Initialize();
 
     int step = 0;

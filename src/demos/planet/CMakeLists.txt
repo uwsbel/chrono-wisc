@@ -7,6 +7,7 @@ set(DEMOS
     demo_PLANET_Surface
     demo_PLANET_TerrainVSG
     demo_PLANET_Flyover
+    demo_PLANET_ArtemisFlyby
     demo_PLANET_Viper_Rigid
     demo_PLANET_Viper_SCM
     demo_PLANET_Mars_Curiosity
@@ -19,7 +20,7 @@ if(CH_ENABLE_MODULE_VEHICLE_MODELS)
     )
 endif()
 
-set(UTILS "PlanetBoulderField.h" "PlanetDemoSetup.h" "PlanetDust.h" "PlanetHazardAvoidance.h" "PlanetViperCRMSensor.h")
+set(UTILS "PlanetDemoSetup.h" "PlanetDust.h" "PlanetHazardAvoidance.h" "PlanetViperCRMSensor.h")
 
 #--------------------------------------------------------------
 

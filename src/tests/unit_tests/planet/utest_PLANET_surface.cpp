@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 
@@ -35,6 +36,7 @@
 #include "chrono_planet/filters/ChDynamicFilter.h"
 #include "chrono_planet/geometry/ChRockShape.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
+#include "chrono_planet/procedural/ChBaseReliefLayer.h"
 #include "chrono_planet/procedural/ChCraterLayer.h"
 #include "chrono_planet/procedural/ChMinimumSizeFrequency.h"
 #include "chrono_planet/procedural/ChNeukumSizeFrequency.h"
@@ -75,6 +77,63 @@ TEST(PlanetSurface, GridMatchesPoints) {
             EXPECT_LT(GridPointDifference(*surface, grid), 1e-6) << "latitude " << lat << ", step " << step << " degrees";
         }
     }
+}
+
+// Relief is as steep along the parallels as along the meridians at every latitude: a degree of longitude shrinks toward
+// the poles, and relief laid out in degrees would be drawn out with it.
+TEST(PlanetSurface, ReliefHasNoGrainAtAnyLatitude) {
+    const ChMoon moon;
+    const ChPlanetBody body = moon.GetBody();
+    const ChRoughnessLayer roughness(body, ChMoon::RoughnessParams());
+    // Craters small enough for a grid to hold many, so that no one wall sets the slopes
+    ChCraterLayer::Params small = ChMoon::CraterParams();
+    const auto first = std::lower_bound(small.diameters_km.begin(), small.diameters_km.end(), 0.08, std::greater<double>()) - small.diameters_km.begin();
+    small.diameters_km.erase(small.diameters_km.begin(), small.diameters_km.begin() + first);
+    small.densities.erase(small.densities.begin(), small.densities.begin() + first);
+    const ChCraterLayer craters(body, small);
+    // RMS slopes east and north over grids of 160 x 160 samples `step` m apart
+    const auto slopes = [&](const ChReliefLayer& layer, double lat, double step) {
+        const double step_lat = step / body.GetMetersPerDegree(), step_lon = step_lat / std::cos(lat * CH_DEG_TO_RAD);
+        double east = 0, north = 0;
+        for (double lon : {-150.0, 31.0, 77.0}) {
+            const ChGeoGrid grid{lon, lat, step_lon, step_lat, 160, step_lat};
+            std::vector<double> heights(static_cast<size_t>(grid.n) * grid.n, 0.0);
+            layer.AddToGrid(grid, heights);
+            for (int j = 0; j + 1 < grid.n; ++j)
+                for (int i = 0; i + 1 < grid.n; ++i) {
+                    const size_t k = static_cast<size_t>(j) * grid.n + i;
+                    east += std::pow((heights[k + 1] - heights[k]) / step, 2);
+                    north += std::pow((heights[k + grid.n] - heights[k]) / step, 2);
+                }
+        }
+        return std::pair(std::sqrt(east), std::sqrt(north));
+    };
+    const double level = slopes(roughness, 0.0, 0.05).first;
+    for (double lat : {0.0, 20.19, 27.0, -45.0, 66.0, -85.0, 87.5, -89.5}) {
+        const auto [east, north] = slopes(roughness, lat, 0.05);
+        EXPECT_NEAR(east / north, 1.0, 0.25) << "roughness at latitude " << lat;
+        EXPECT_NEAR(north / level, 1.0, 0.25) << "roughness at latitude " << lat;
+        const auto [crater_east, crater_north] = slopes(craters, lat, 5.0);
+        EXPECT_NEAR(crater_east / crater_north, 1.0, 0.25) << "craters at latitude " << lat;
+    }
+}
+
+// Roughness is drawn in pieces, which meet without a step: from band to band of latitude and across the dateline.
+TEST(PlanetSurface, RoughnessHasNoSeams) {
+    const ChPlanetBody body = ChMoon().GetBody();
+    const ChRoughnessLayer roughness(body, ChMoon::RoughnessParams());
+    const double step = 0.01 / body.GetMetersPerDegree();  // 1 cm
+    for (double lat : {0.0, 20.0, -60.0, -84.976})
+        for (double east = -2; east < 2; east += 0.17) {
+            const double north = lat + 37 * east * step;
+            EXPECT_NEAR(roughness.GetHeight(180.0 + east * step, north, step), roughness.GetHeight(-180.0 + east * step, north, step), 1e-6);
+        }
+    // Along a meridian from the equator to near the pole, 1 cm steps at places all along it: no step steeper than the
+    // roughness itself ever is
+    double steepest = 0;
+    for (double lat = 0; lat > -89.9; lat -= 0.0137)
+        steepest = std::max(steepest, std::abs(roughness.GetHeight(12.0, lat, step) - roughness.GetHeight(12.0, lat + step, step)) / 0.01);
+    EXPECT_LT(steepest, 1.5);
 }
 
 // A grid that crosses the dateline is evaluated sample by sample, to the same heights.
@@ -174,11 +233,11 @@ TEST(PlanetSurface, DynamicFilterInsideOthers) {
 // fine one that meet inside it stand on the same ground.
 TEST(PlanetSurface, DemStackIsOneGroundAtEverySpacing) {
     const ChMoon moon;
-    if (!moon.IsDemAvailable(ChMoon::DEM_GLOBAL_LOW_RES) || !moon.IsDemAvailable(ChMoon::DEM_APOLLO17_LANDING_SITE))
-        GTEST_SKIP() << "the shipped Moon DEMs are not in " << moon.GetDataDir();
+    if (!moon.GetDems().IsAvailable(ChMoon::DEM_GLOBAL_LOW_RES) || !moon.GetDems().IsAvailable(ChMoon::DEM_APOLLO17_SLDEM2015))
+        GTEST_SKIP() << "not downloaded to " << moon.GetDems().GetDirectory();
     auto stack = chrono_types::make_shared<ChGeoTiffStack>(moon.GetBody());
-    stack->AddSource(moon.GetDemSource(ChMoon::DEM_GLOBAL_LOW_RES));
-    stack->AddSource(moon.GetDemSource(ChMoon::DEM_APOLLO17_LANDING_SITE));
+    stack->AddSource(moon.GetDems().GetSource(ChMoon::DEM_GLOBAL_LOW_RES));
+    stack->AddSource(moon.GetDems().GetSource(ChMoon::DEM_APOLLO17_SLDEM2015));
     ChPlanetSurface surface(moon.GetBody());
     surface.SetSampler(stack);
     const double lon = 30.75, lat = 20.19;
@@ -255,14 +314,39 @@ TEST(PlanetSurface, RutFadeSpacingsCanBeSet) {
     EXPECT_THROW(ruts.SetFadeSpacings(0.0, 4.0), std::invalid_argument);
 }
 
+// What a renderer adds to the ground is pressed flat where the ground was lowered, and nowhere else.
+TEST(PlanetSurface, CompactedGroundIsFlattened) {
+    const ChPlanetBody body = ChMoon().GetBody();
+    const ChSiteFrame site(body, 30.75, 20.19, 0.0);
+    ChDeformationFilter ruts(site, 0.02);
+    EXPECT_EQ(ruts.GetFlattening(30.75, 20.19, 0.0), 0.0);
+    ruts.SetDeltas({{ChVector2i(0, 0), -0.03}, {ChVector2i(50, 0), 0.03}});
+    const double node_deg = 0.02 / body.GetMetersPerDegree();
+    double lon, lat;
+
+    EXPECT_NEAR(ruts.GetFlattening(30.75, 20.19, node_deg), 1.0, 1e-9);  // lowered past the flatten depth
+    site.ToLonLat(1.0, 0.0, lon, lat);
+    EXPECT_EQ(ruts.GetFlattening(lon, lat, node_deg), 0.0);  // thrown up, so loose
+    site.ToLonLat(0.5, 0.5, lon, lat);
+    EXPECT_EQ(ruts.GetFlattening(lon, lat, node_deg), 0.0);  // untouched
+
+    const double halfway = ruts.GetFlattening(30.75, 20.19, 3 * node_deg);  // fades with the ruts on coarse meshes
+    EXPECT_GT(halfway, 0.0);
+    EXPECT_LT(halfway, 1.0);
+    EXPECT_EQ(ruts.GetFlattening(30.75, 20.19, 5 * node_deg), 0.0);
+
+    ruts.SetFlattenStrength(0.25);
+    EXPECT_NEAR(ruts.GetFlattening(30.75, 20.19, node_deg), 0.25, 1e-9);
+}
+
 // The rock layer's bed and burial parameters are checked, and the burial depth follows min_bury.
 TEST(PlanetSurface, RockLayerParameters) {
     const ChPlanetBody body = ChMoon().GetBody();
     ChRockLayer::Params params;
     params.coverage = 0.03;
     ChRockInstance rock;
-    rock.radiusM = 0.5f;
-    rock.buryFrac = 0.0f;
+    rock.radius = 0.5f;
+    rock.bury_fraction = 0.0f;
     EXPECT_NEAR(ChRockLayer(body, params).GetCenterRise(rock, 0.4, 0.8), 0.4 - 0.10, 1e-12);
     params.min_bury = 0.25;
     EXPECT_NEAR(ChRockLayer(body, params).GetCenterRise(rock, 0.4, 0.8), 0.4 - 0.25, 1e-12);
@@ -337,7 +421,7 @@ TEST(PlanetSurface, CratersFollowTheirDistribution) {
     for (double diameter : {1600.0, 800.0, 400.0, 200.0, 100.0}) {
         int counted = 0;
         for (const auto& crater : craters)
-            counted += crater.diameterM >= 0.5 * diameter ? 1 : 0;  // the class of this diameter and all above it
+            counted += crater.diameter >= 0.5 * diameter ? 1 : 0;  // the class of this diameter and all above it
         // None larger than the largest class are laid down
         const double expected = (params.distribution->GetCumulative(0.5 * diameter) - params.distribution->GetCumulative(1600.0)) * side_m * side_m;
         EXPECT_NEAR(counted, expected, 4.0 * std::sqrt(expected) + 0.02 * expected) << "craters of " << 0.5 * diameter << " m or more";
@@ -346,6 +430,84 @@ TEST(PlanetSurface, CratersFollowTheirDistribution) {
     // A distribution and densities together are refused
     params.densities.assign(5, 0.2);
     EXPECT_THROW(ChCraterLayer(body, params), std::invalid_argument);
+}
+
+// Elevation models of the Moon are not equally fine everywhere, nor as fine as their pixels. A source tells how fine it
+// is where it is asked, and the layers given it add what it is too coarse to show there, and no more: all craters where
+// there is no data, those under some tens of kilometers on a coarse global model, small ones on a fine site model.
+TEST(PlanetSurface, ReliefFillsInWhatTheDataLacks) {
+    const ChPlanetBody body = ChMoon().GetBody();
+    const double m_per_deg = body.GetMetersPerDegree();
+    auto level = [](int n, double west, double north, double pixel_deg) {
+        ChRasterData raster;
+        raster.width = raster.height = n;
+        raster.values.assign(static_cast<size_t>(n) * n, 0.0);
+        raster.geo_transform = {west, pixel_deg, 0.0, north, 0.0, -pixel_deg};
+        return raster;
+    };
+    auto stack = chrono_types::make_shared<ChGeoTiffStack>(body);
+    ChGeoTiffSource options;
+    stack->AddSource(level(161, 0.0, 20.0, 0.25), options);  // 0 to 40 east, 20 south to 20 north, 7.6 km pixels
+    options.overlay = true;
+    options.feather_m = 15000;
+    stack->AddSource(level(601, 10.0, 3.0, 0.01), options);  // 10 to 16 east, 3 south to 3 north, 303 m pixels
+    options.resolution_m = 2000;
+    stack->AddSource(level(601, 20.0, 3.0, 0.01), options);  // 20 to 26 east: as small pixels, with less in them
+
+    EXPECT_TRUE(std::isinf(stack->GetResolution(-50.0, 0.0)));
+    EXPECT_DOUBLE_EQ(stack->GetResolution(5.0, 0.0), 0.25);
+    EXPECT_NEAR(stack->GetResolution(13.0, 0.0), 0.01, 1e-12);
+    EXPECT_NEAR(stack->GetResolution(23.0, 0.0) * m_per_deg, 2000.0, 1e-6);
+    // Over an overlay's edge it goes from one to the other without a step
+    double previous = stack->GetResolution(9.9, 0.0);
+    for (double lon = 9.9; lon < 11.0; lon += 0.002) {
+        const double here = stack->GetResolution(lon, 0.0);
+        EXPECT_LE(here, previous);
+        EXPECT_GT(here, 0.95 * previous) << "at " << lon;
+        previous = here;
+    }
+    // A grid has what its points have, over every edge there is
+    for (const ChGeoGrid& grid : {ChGeoGrid{9.5, -3.5, 0.03, 0.03, 40, 0.03}, ChGeoGrid{-0.5, -1.0, 0.05, 0.05, 40, 0.05}, ChGeoGrid{15.5, 2.0, 0.15, 0.04, 40, 0.1}}) {
+        std::vector<double> resolutions;
+        stack->GetResolutionGrid(grid, resolutions);
+        for (int j = 0; j < grid.n; ++j)
+            for (int i = 0; i < grid.n; ++i) {
+                const double point = stack->GetResolution(grid.lon0 + i * grid.step_lon, grid.lat0 + j * grid.step_lat);
+                const double sample = resolutions[static_cast<size_t>(j) * grid.n + i];
+                EXPECT_TRUE(point == sample || std::abs(point - sample) < 1e-9) << point << " and " << sample;
+            }
+    }
+
+    // Two layers with the same craters, one of which knows of the data
+    const ChCraterLayer all(body, ChMoon::CraterParams()), missing(body, ChMoon::CraterParams(), stack);
+    auto largest = [&](const ChCraterLayer& layer, double lon) {
+        double diameter = 0;
+        for (const auto& crater : layer.Query(lon - 1.5, -1.5, lon + 1.5, 1.5, 300.0))
+            diameter = std::max(diameter, crater.diameter);
+        return diameter;
+    };
+    auto count = [](const ChCraterLayer& layer, double lon, double min_diameter) { return layer.Query(lon - 0.2, -0.2, lon + 0.2, 0.2, min_diameter).size(); };
+    EXPECT_EQ(largest(missing, -50.0), largest(all, -50.0));  // no data: every crater
+    EXPECT_LT(largest(missing, 5.0), 4 * 7600.0);             // none a model has the ground's own of
+    EXPECT_LT(largest(missing, 13.0), 4 * 304.0);
+    EXPECT_LT(largest(missing, 23.0), 4 * 2000.0);
+    EXPECT_GT(largest(missing, 23.0), 4 * 304.0);  // by what is in the model, not by its pixels
+    for (double lon : {-50.0, 5.0, 13.0, 23.0})  // craters of 100 to 500 m: the same wherever no model shows them
+        EXPECT_EQ(count(missing, lon, 100.0) - count(missing, lon, 500.0), count(all, lon, 100.0) - count(all, lon, 500.0)) << "at " << lon;
+
+    // The swell, broader than any model's pixels, is for ground without data
+    const ChBaseReliefLayer swell(ChMoon::BaseReliefParams(), stack), swell_all(ChMoon::BaseReliefParams());
+    EXPECT_DOUBLE_EQ(swell.GetHeight(-50.0, 7.0, 0.0), swell_all.GetHeight(-50.0, 7.0, 0.0));
+    EXPECT_NE(swell.GetHeight(-50.0, 7.0, 0.0), 0.0);
+    EXPECT_DOUBLE_EQ(swell.GetHeight(5.0, 7.0, 0.0), 0.0);
+
+    // Grids and points agree with both, in an overlay, over its edge and over the edge of all data
+    ChPlanetSurface surface(body);
+    surface.SetSampler(stack);
+    surface.AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(ChMoon::BaseReliefParams(), stack));
+    surface.AddFilter(chrono_types::make_shared<ChCraterLayer>(body, ChMoon::CraterParams(), stack));
+    for (const ChGeoGrid& grid : {ChGeoGrid{12.0, 1.0, 0.002, 0.002, 33, 0.002}, ChGeoGrid{9.8, 1.0, 0.02, 0.02, 33, 0.02}, ChGeoGrid{-0.31, 1.0, 0.02, 0.02, 33, 0.02}})
+        EXPECT_LT(GridPointDifference(surface, grid), 1e-3);
 }
 
 // The cells features are scattered in cover the sphere, and the cells a cap is given hold every point of it: a

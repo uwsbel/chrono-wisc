@@ -261,6 +261,7 @@ int main(int argc, char* argv[]) {
     std::shared_ptr<vsg3d::ChVisualSystemVSG> vis;
     if (use_vis) {
         auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
+        vis_planet->SetGroundImage(GetDemoGroundImage({}));
         vis_planet->SetDeformationColoring(ruts, 0.03);
         vis = chrono_types::make_shared<vsg3d::ChVisualSystemVSG>();
         vis->AttachSystem(&sys);
@@ -271,6 +272,7 @@ int main(int argc, char* argv[]) {
         vis->AddCamera(chassis->GetPos() + ChVector3d(-4.5, -3.0, 2.2), chassis->GetPos());
         vis->SetCameraVertical(CameraVerticalDir::Z);
         vis->SetLightIntensity(1.0f);
+        vis->SetAmbientLightFraction(0.03f);  // no sky, only what the ground throws back
         vis->SetLightDirection(1.2, 0.5);
         vis->Initialize();
     }

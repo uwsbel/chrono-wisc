@@ -28,5 +28,12 @@ void ChElevationSampler::GetHeightGrid(const ChGeoGrid& grid, std::vector<double
             heights[static_cast<size_t>(j) * n + i] = GetHeight(grid.lon0 + i * grid.step_lon, grid.lat0 + j * grid.step_lat, grid.spacing);
 }
 
+void ChElevationSampler::GetResolutionGrid(const ChGeoGrid& grid, std::vector<double>& resolutions) const {
+    resolutions.resize(static_cast<size_t>(grid.n) * grid.n);
+    for (int j = 0; j < grid.n; ++j)
+        for (int i = 0; i < grid.n; ++i)
+            resolutions[static_cast<size_t>(j) * grid.n + i] = GetResolution(grid.lon0 + i * grid.step_lon, grid.lat0 + j * grid.step_lat);
+}
+
 }  // namespace planet
 }  // namespace chrono

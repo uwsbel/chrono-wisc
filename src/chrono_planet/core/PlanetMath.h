@@ -55,8 +55,8 @@ constexpr float smootherstep01(float t) {
     return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
 }
 
-// Grids with fewer samples than this are evaluated on the calling thread.
-constexpr size_t kParallelMinSamples = 128 * 128;
+// Grids with fewer samples than this are evaluated on the calling thread: spreading smaller ones costs more than it saves.
+constexpr size_t kParallelMinSamples = 256 * 256;
 
 // Longitude folded into [-180, 180).
 inline double wrapLongitude(double lonDeg) {
@@ -77,8 +77,9 @@ inline bool longitudesOverlap(double west, double east, double otherWest, double
     return false;
 }
 
-// cos(lat) with a floor, for anything walking a lon/lat grid: the floor caps the polar stretch at 20x.
-constexpr double kMinCosLat = 0.05;
+// cos(lat) with a floor, for anything that divides by it: the floor is met a millionth of the radius from a pole, some
+// meters on a planet.
+constexpr double kMinCosLat = 1e-6;
 inline double cosLatClamped(double latDeg) {
     return std::max(kMinCosLat, std::cos(deg2rad(latDeg)));
 }
@@ -159,6 +160,12 @@ inline double resolutionFade(double samplesAcrossFeature, double zeroBelowSample
 
 // The fade of a crater or a rock bed: gone with fewer than 2 samples across it, in full from 4.
 constexpr double kFadeZeroSamples = 2.0, kFadeFullSamples = 4.0;
+
+// The share of a feature `sizeDeg` across that ground of the given resolution (ChElevationSampler::GetResolution) does
+// not show: what is left of it to add to that ground. 1 where the resolution is infinite.
+inline double shareMissing(double sizeDeg, double resolutionDeg) {
+    return 1.0 - resolutionFade(sizeDeg / resolutionDeg, kFadeZeroSamples, kFadeFullSamples);
+}
 
 // C1 bump on |t| < 1, peak 1 at t = 0.
 inline double bump(double t) {

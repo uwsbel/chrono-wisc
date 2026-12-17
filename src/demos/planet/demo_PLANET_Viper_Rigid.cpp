@@ -20,9 +20,11 @@
 // where the rover is on the planet.
 //
 // Command line: GeoTIFF paths form the DEM stack shared by physics and
-// rendering; with none, the Moon DEM resources shipped with Chrono
-// (global low resolution plus the Apollo 17 landing site) are used. Flags: --no-rocks skips the
+// rendering; with none, the Moon preset's global low resolution and Apollo 17
+// models are used, downloaded the first time. Flags: --no-rocks skips the
 // boulder field, --wireframe draws the terrain tiles as wireframe.
+// A JSON terrain file in their place takes the demo to the site it describes:
+// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
 //
 // =============================================================================
 
@@ -39,6 +41,7 @@
 
 #include "chrono_models/robot/viper/Viper.h"
 
+#include "chrono_planet/ChRockBodies.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
@@ -52,16 +55,13 @@
 #include "chrono_vsg/ChGuiComponentVSG.h"
 #include "chrono_vsg/ChVisualSystemVSG.h"
 
-#include "PlanetBoulderField.h"
 
 using namespace chrono;
 using namespace chrono::planet;
 using namespace chrono::vehicle;
 using namespace chrono::viper;
 
-// Landing site (Apollo 17 region) and the quadtree zoom the physics surface is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles).
@@ -163,7 +163,8 @@ int main(int argc, char* argv[]) {
     auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
     if (!surface)
         return 1;
-    ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDemoSite(dems);
+    ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
     auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
@@ -188,7 +189,7 @@ int main(int argc, char* argv[]) {
     terrain.SetContactMaterial(ground_mat);
     terrain.Initialize();
     // The ground body gets the family the boulders ignore; a rebuild creates a new body, so this is repeated then.
-    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
 
     // Rover, facing east, resting just above the highest ground under its wheels
     auto driver = chrono_types::make_shared<ViperDCMotorControl>();
@@ -215,13 +216,14 @@ int main(int argc, char* argv[]) {
     }
 
     // Boulder field, seeded around the site before the rover moves
-    PlanetBoulderField boulders(&sys, surface, site, ground_mat, rock_min_radius);
+    ChRockBodies boulders(&sys, surface, site, ground_mat, rock_min_radius);
     if (use_rocks)
         boulders.Update(chassis->GetPos(), rock_spawn_radius);
     std::cout << "Boulders around the site: " << boulders.GetNumRocks() << std::endl;
 
     // Visualization: quadtree tiles around the camera, plus the rover and rocks
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
+    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
     vis_planet->SetWireframe(wireframe);
 
     RoverStats stats;
@@ -237,7 +239,8 @@ int main(int argc, char* argv[]) {
     vis->SetCameraVertical(CameraVerticalDir::Z);
     vis->SetCameraAngleDeg(40.0);
     vis->SetLightIntensity(1.0f);
-    vis->SetLightDirection(1.2, 0.35);
+    vis->SetAmbientLightFraction(0.03f);  // no sky, only what the ground throws back
+    vis->SetLightDirection(1.2, SunElevationAt(place, 0.35));
     vis->Initialize();
 
     // Simulation loop
@@ -271,7 +274,7 @@ int main(int argc, char* argv[]) {
         // Keep the collision patch and the boulder field around the rover
         if (terrain.UpdatePatch(pos)) {
             ++stats.rebuilds;
-            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
         }
         if (use_rocks && step % 200 == 0)
             boulders.Update(pos, rock_spawn_radius, vis.get());

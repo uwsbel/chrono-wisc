@@ -324,11 +324,69 @@ struct ChRoughnessLayer::Model {
     double octaveFade(int octaveIndex, double invSpacingDeg) const {
         return field::resolutionFade(octaves[octaveIndex].wavelengthDeg * invSpacingDeg, kGateZero, kGateFull);
     }
+    // Is any of it present at the given sampling. Octaves get finer, so the first is the last to go.
+    bool resolvedAt(double invSpacingDeg) const { return count() > 0 && octaveFade(0, invSpacingDeg) > 0.0; }
 };
 
 namespace {
 
-void addGridRows(const ChRoughnessLayer::Model& m, const ChGeoGrid& grid, field::RowRange rows, std::vector<double>& heightsM) {
+// The noise is drawn on flat lattices, and no flat lattice fits a sphere whole: a degree of longitude shrinks toward the
+// poles. So it is drawn band by band of latitude, each with its longitudes shortened to about their true length there,
+// and joined to its neighbors, and to itself across the dateline, over a narrow overlap.
+
+// How much shorter a degree of longitude is from one band to the next. Within a band it is right to some 12%.
+constexpr double kBandRatio = 0.8;
+// Half the overlap of two bands, as a share of a band.
+constexpr double kBandOverlap = 0.1;
+// Half the overlap at the dateline, in wavelengths of the first octave and at most this many degrees.
+constexpr double kDatelineWavelengths = 4.0, kMaxDatelineOverlapDeg = 90.0;
+
+// How many bands from the equator a latitude is; band b is around b, from b - 0.5 to b + 0.5.
+double bandsFromEquator(double latDeg) {
+    return std::log(util::cosLatClamped(latDeg)) / std::log(kBandRatio);
+}
+
+// The weight of one of two neighbors at a distance from its middle: 1 until `overlap` short of its edge, 0 from as far
+// past it. The two are unrelated noises, so it is the squares of their weights that sum to 1, which keeps the slopes.
+double overlapWeight(double distance, double edge, double overlap) {
+    const double across = (distance - edge + overlap) / (2.0 * overlap);
+    if (across <= 0.0)
+        return 1.0;
+    return across < 1.0 ? std::cos(CH_PI_2 * util::smoothstep01(across)) : 0.0;
+}
+
+// One flat piece of the noise: a band of latitude, and the turn its longitudes are counted from.
+struct Chart {
+    int band, turn;
+
+    // True length of a degree of longitude, in degrees of latitude.
+    double lonScale() const { return std::pow(kBandRatio, band); }
+    // Arc (degrees) east of the middle meridian.
+    double eastDeg(double lonDeg) const { return (lonDeg - 360.0 * turn) * lonScale(); }
+    double weightAtLat(double latDeg) const { return overlapWeight(std::abs(bandsFromEquator(latDeg) - band), 0.5, kBandOverlap); }
+    double weightAtLon(double lonDeg, const ChRoughnessLayer::Model& m) const {
+        const double overlapDeg = std::min(kMaxDatelineOverlapDeg, kDatelineWavelengths * m.octaves[0].wavelengthDeg / lonScale());
+        return overlapWeight(std::abs(lonDeg - 360.0 * turn), 180.0, overlapDeg);
+    }
+    int salt(int octaveIndex, int seed) const { return field::seeded(octaveIndex * 977 + 31 + band * 15013, seed); }
+};
+
+// Calls visit(chart) for every chart that may have weight between two latitudes and two longitudes.
+template <class Visit>
+void forEachChart(double lat0, double lat1, double lon0, double lon1, Visit&& visit) {
+    const double bands0 = bandsFromEquator(lat0), bands1 = bandsFromEquator(lat1);
+    const double nearest = lat0 * lat1 < 0.0 ? 0.0 : std::min(bands0, bands1);
+    const int firstBand = static_cast<int>(std::floor(nearest + 0.5 - kBandOverlap)), lastBand = static_cast<int>(std::floor(std::max(bands0, bands1) + 0.5 + kBandOverlap));
+    const int firstTurn = static_cast<int>(std::floor((std::min(lon0, lon1) + 180.0 - kMaxDatelineOverlapDeg) / 360.0));
+    const int lastTurn = static_cast<int>(std::floor((std::max(lon0, lon1) + 180.0 + kMaxDatelineOverlapDeg) / 360.0));
+    for (int band = firstBand; band <= lastBand; ++band)
+        for (int turn = firstTurn; turn <= lastTurn; ++turn)
+            visit(Chart{band, turn});
+}
+
+// The noise of one chart over rows of a grid given in the chart's own degrees: those of longitude as long as those of
+// latitude.
+void addChartRows(const ChRoughnessLayer::Model& m, const Chart& chart, const ChGeoGrid& grid, field::RowRange rows, std::vector<double>& heightsM) {
     const auto [originLonDeg, originLatDeg, stepLonDeg, stepLatDeg, sampleCount, sampleSpacingDeg] = grid;
     const auto [rowBegin, rowEnd] = rows;
     if (rowBegin >= rowEnd) {
@@ -347,7 +405,7 @@ void addGridRows(const ChRoughnessLayer::Model& m, const ChGeoGrid& grid, field:
         }
         const Octave& octaveInfo = m.octaves[octaveIndex];
         const double amplitudeM = octaveInfo.amplitudeM * resolutionWeight, bedAmplitudeM = octaveInfo.bedAmplitudeM * resolutionWeight;
-        const int salt = field::seeded(octaveIndex * 977 + 31, m.params.seed);
+        const int salt = chart.salt(octaveIndex, m.params.seed);
         const auto [rotationCos, rotationSin] = octaveRotation(octaveIndex);
         const double latticeOriginX = originLonDeg * octaveInfo.invWavelengthDeg, latticeStepX = stepLonDeg * octaveInfo.invWavelengthDeg;
 
@@ -378,6 +436,58 @@ void addGridRows(const ChRoughnessLayer::Model& m, const ChGeoGrid& grid, field:
             }
         }
     }
+}
+
+// The noise of one chart at a point.
+double chartHeight(const ChRoughnessLayer::Model& m, const Chart& chart, double lonDeg, double latDeg, double invSampleSpacingDeg) {
+    double reliefM = 0.0;
+    for (int octaveIndex = 0; octaveIndex < m.count(); ++octaveIndex) {
+        const double resolutionWeight = m.octaveFade(octaveIndex, invSampleSpacingDeg);
+        if (resolutionWeight <= 0.0) {
+            break;   // octaves get finer, so the rest are finer still
+        }
+        const Octave& octaveInfo = m.octaves[octaveIndex];
+        const auto [rotationCos, rotationSin] = octaveRotation(octaveIndex);
+        const double x = chart.eastDeg(lonDeg) * octaveInfo.invWavelengthDeg, y = latDeg * octaveInfo.invWavelengthDeg;
+        const double rotatedX = rotationCos * x - rotationSin * y, rotatedY = rotationSin * x + rotationCos * y;
+        const int salt = chart.salt(octaveIndex, m.params.seed);
+        reliefM += octaveInfo.amplitudeM * resolutionWeight * (octaveInfo.usesClodCaps ? clodNoise(rotatedX, rotatedY, salt) : shaped(gradientNoise(rotatedX, rotatedY, salt)));
+        // Own salt, so the bed does not correlate with the clods on it.
+        if (octaveInfo.bedAmplitudeM > 0.0) {
+            reliefM += octaveInfo.bedAmplitudeM * resolutionWeight * gradientNoise(rotatedX, rotatedY, salt + 5003);
+        }
+    }
+    return reliefM;
+}
+
+void addGridRows(const ChRoughnessLayer::Model& m, const ChGeoGrid& grid, field::RowRange rows, std::vector<double>& heightsM) {
+    const double lon1 = grid.lon0 + (grid.n - 1) * grid.step_lon;
+    const double latB0 = grid.lat0 + rows.begin * grid.step_lat, latB1 = grid.lat0 + (rows.end - 1) * grid.step_lat;
+    std::vector<double> rowWeights(rows.end - rows.begin), columnWeights(grid.n), chartHeightsM;
+    const auto none = [](const std::vector<double>& weights) { return std::all_of(weights.begin(), weights.end(), [](double w) { return w <= 0.0; }); };
+    const auto whole = [](const std::vector<double>& weights) { return std::all_of(weights.begin(), weights.end(), [](double w) { return w >= 1.0; }); };
+    forEachChart(latB0, latB1, grid.lon0, lon1, [&](const Chart& chart) {
+        for (int j = rows.begin; j < rows.end; ++j)
+            rowWeights[j - rows.begin] = chart.weightAtLat(grid.lat0 + j * grid.step_lat);
+        for (int i = 0; i < grid.n; ++i)
+            columnWeights[i] = chart.weightAtLon(grid.lon0 + i * grid.step_lon, m);
+        if (none(rowWeights) || none(columnWeights))
+            return;
+        ChGeoGrid chartGrid = grid;
+        chartGrid.lon0 = chart.eastDeg(grid.lon0);
+        chartGrid.step_lon = grid.step_lon * chart.lonScale();
+        if (whole(rowWeights) && whole(columnWeights)) {
+            addChartRows(m, chart, chartGrid, rows, heightsM);
+            return;
+        }
+        chartHeightsM.assign(heightsM.size(), 0.0);
+        addChartRows(m, chart, chartGrid, rows, chartHeightsM);
+        for (int j = rows.begin; j < rows.end; ++j)
+            for (int i = 0; i < grid.n; ++i) {
+                const size_t k = static_cast<size_t>(j) * grid.n + i;
+                heightsM[k] += rowWeights[j - rows.begin] * columnWeights[i] * chartHeightsM[k];
+            }
+    });
 }
 }  // namespace
 
@@ -421,29 +531,20 @@ const ChRoughnessLayer::Params& ChRoughnessLayer::GetParams() const {
 double ChRoughnessLayer::GetHeight(double lonDeg, double latDeg, double sampleSpacingDeg) const {
     const Model& m = *m_model;
     const double invSampleSpacingDeg = 1.0 / std::max(sampleSpacingDeg, 1e-9);
+    if (!m.resolvedAt(invSampleSpacingDeg))
+        return 0.0;
     double reliefM = 0.0;
-    for (int octaveIndex = 0; octaveIndex < m.count(); ++octaveIndex) {
-        const double resolutionWeight = m.octaveFade(octaveIndex, invSampleSpacingDeg);
-        if (resolutionWeight <= 0.0) {
-            break;   // octaves get finer, so the rest are finer still
-        }
-        const Octave& octaveInfo = m.octaves[octaveIndex];
-        const auto [rotationCos, rotationSin] = octaveRotation(octaveIndex);
-        const double x = lonDeg * octaveInfo.invWavelengthDeg, y = latDeg * octaveInfo.invWavelengthDeg;
-        const double rotatedX = rotationCos * x - rotationSin * y, rotatedY = rotationSin * x + rotationCos * y;
-        const int salt = field::seeded(octaveIndex * 977 + 31, m.params.seed);
-        reliefM += octaveInfo.amplitudeM * resolutionWeight * (octaveInfo.usesClodCaps ? clodNoise(rotatedX, rotatedY, salt) : shaped(gradientNoise(rotatedX, rotatedY, salt)));
-        // Own salt, so the bed does not correlate with the clods on it.
-        if (octaveInfo.bedAmplitudeM > 0.0) {
-            reliefM += octaveInfo.bedAmplitudeM * resolutionWeight * gradientNoise(rotatedX, rotatedY, salt + 5003);
-        }
-    }
+    forEachChart(latDeg, latDeg, lonDeg, lonDeg, [&](const Chart& chart) {
+        const double weight = chart.weightAtLat(latDeg) * chart.weightAtLon(lonDeg, m);
+        if (weight > 0.0)
+            reliefM += weight * chartHeight(m, chart, lonDeg, latDeg, invSampleSpacingDeg);
+    });
     return reliefM;
 }
 
 void ChRoughnessLayer::AddToGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
     const Model& m = *m_model;
-    if (m.octaves.empty()) {
+    if (!m.resolvedAt(1.0 / std::max(grid.spacing, 1e-9))) {
         return;
     }
     field::forEachRowBand(grid.n, [&](field::RowRange rows) { addGridRows(m, grid, rows, heights); });

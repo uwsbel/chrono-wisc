@@ -83,9 +83,20 @@ void Outside(const Polygon& in, const ChSiteRegion& r, std::vector<Polygon>& out
         out.push_back(piece);
 }
 
+// Values at a face's corners, interpolated at a point of it
+ChVector3d At(const Corner& c, const std::vector<ChVector3d>& values, const ChVector3i& face) {
+    return values[face[0]] * c.w[0] + values[face[1]] * c.w[1] + values[face[2]] * c.w[2];
+}
+
+ChVector3d NormalAt(const Corner& c, const std::vector<ChVector3d>& normals, const ChVector3i& face) {
+    const ChVector3d normal = At(c, normals, face);
+    const double length = normal.Length();
+    return length > 1e-12 ? normal / length : ChVector3d(0, 0, 1);
+}
+
 }  // namespace
 
-size_t CutSiteHoles(ChTriangleMeshConnected& mesh, const std::vector<ChSiteRegion>& holes) {
+size_t CutSiteHoles(ChTriangleMeshConnected& mesh, const std::vector<ChSiteRegion>& holes, ChTriangleMeshConnected* second_shape) {
     std::vector<ChSiteRegion> active;
     for (const auto& h : holes)
         if (!h.IsEmpty())
@@ -173,11 +184,13 @@ size_t CutSiteHoles(ChTriangleMeshConnected& mesh, const std::vector<ChSiteRegio
                 Index id{static_cast<int>(vertices.size()), 0, 0};
                 vertices.push_back(v[0] * c.w[0] + v[1] * c.w[1] + v[2] * c.w[2]);
                 if (has_normals) {
-                    const ChVector3i& fn = face_normals[f];
-                    const ChVector3d nrm = normals[fn[0]] * c.w[0] + normals[fn[1]] * c.w[1] + normals[fn[2]] * c.w[2];
-                    const double len = nrm.Length();
                     id.normal = static_cast<int>(normals.size());
-                    normals.push_back(len > 1e-12 ? nrm / len : ChVector3d(0, 0, 1));
+                    normals.push_back(NormalAt(c, normals, face_normals[f]));
+                }
+                if (second_shape) {
+                    second_shape->GetCoordsVertices().push_back(At(c, second_shape->GetCoordsVertices(), face));
+                    if (has_normals)
+                        second_shape->GetCoordsNormals().push_back(NormalAt(c, second_shape->GetCoordsNormals(), face_normals[f]));
                 }
                 if (has_uvs) {
                     const ChVector3i& fu = face_uvs[f];

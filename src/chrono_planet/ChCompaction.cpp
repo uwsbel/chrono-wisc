@@ -18,8 +18,6 @@
 #include <cstdint>
 #include <unordered_map>
 
-#include "chrono_planet/core/PlanetMath.h"
-
 namespace chrono {
 namespace planet {
 
@@ -46,6 +44,7 @@ std::vector<ChVector3i> SplitAlongContour(const std::vector<ChVector3i>& faces, 
     auto& vertices = mesh.GetCoordsVertices();
     auto& normals = mesh.GetCoordsNormals();
     auto& uvs = mesh.GetCoordsUV();
+    auto& colors = mesh.GetCoordsColors();
     std::unordered_map<std::uint64_t, int> crossings;  // contour point on each split edge, by its end vertices
     auto crossing = [&](int a, int b) {
         const std::uint64_t key = (std::uint64_t(std::min(a, b)) << 32) | std::uint64_t(std::max(a, b));
@@ -58,6 +57,10 @@ std::vector<ChVector3i> SplitAlongContour(const std::vector<ChVector3i>& faces, 
         vertices.push_back(vertices[a] + (vertices[b] - vertices[a]) * t);
         normals.push_back((normals[a] + (normals[b] - normals[a]) * t).GetNormalized());
         uvs.push_back(uvs[a] + (uvs[b] - uvs[a]) * t);
+        if (!colors.empty()) {
+            const float s = static_cast<float>(t);
+            colors.push_back(ChColor(colors[a].R + (colors[b].R - colors[a].R) * s, colors[a].G + (colors[b].G - colors[a].G) * s, colors[a].B + (colors[b].B - colors[a].B) * s));
+        }
         depth.push_back(contour);
         crossings.emplace(key, i);
         return i;
@@ -85,14 +88,13 @@ std::vector<ChVector3i> SplitAlongContour(const std::vector<ChVector3i>& faces, 
 
 }  // namespace
 
-std::vector<double> GetTileDepths(const ChTileMesh& tile, const ChDeformationFilter& filter, double spacing_deg) {
+std::vector<double> GetTileDepths(const ChTileMesh& tile, const ChDeformationFilter& filter) {
     std::vector<double> depth;
     depth.reserve(tile.vertices.size());
     for (const ChTileVertex& vertex : tile.vertices) {
-        const ChVector3d p = tile.GetPosition(vertex);
-        const util::LonLat ll = util::lonLatOf(p.x(), p.y(), p.z());
+        const ChVector2d at = tile.GetLonLat(vertex);
         // The lowering alone: Apply would also pull the ground toward the heights the nodes carry
-        depth.push_back(-filter.GetDelta(ll.lon, ll.lat, spacing_deg));
+        depth.push_back(-filter.GetDelta(at.x(), at.y(), tile.GetSpacing()));
     }
     return depth;
 }

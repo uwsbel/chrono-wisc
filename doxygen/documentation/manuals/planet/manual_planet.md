@@ -107,6 +107,7 @@ formats all work. `ChGeoTiffSource` describes how to read the values:
 | `path` | | File, absolute or relative to the working directory. |
 | `overlay` | false | A base raster, or an overlay laid over the base. |
 | `feather_m` | 500 | Ground distance over which an overlay fades at its edges and holes. |
+| `resolution_m` | 0 | Spacing of samples that would hold all the raster truly shows, if that is more than its pixel: a grid interpolated between sparse measurements. 0: its pixel size. |
 | `band` | 1 | Band holding the elevations. |
 | `scale`, `offset` | 1, 0 | Convert stored values to meters, for example `scale = 1000` for kilometers. |
 | `values_are_radii` | false | Values are distances from the body center; the radius is subtracted. |
@@ -154,6 +155,16 @@ surface->AddFilter(chrono_types::make_shared<ChRockLayer>(body, rocks));
 | `ChRockLayer` | The regolith beds boulders sit in; `Query` returns the boulders | `coverage` (k), Golombek-Rapp `qa`, `qb`, size bins, bed size, `min_bury`, `max_tilt` |
 | `ChRoughnessLayer` | Multi-octave micro-roughness, clods and pits | `slope_rms`, `fine_boost`, wavelengths |
 
+Elevation data is not equally fine everywhere, and what it shows should not be
+added to it a second time. Give `ChBaseReliefLayer` and `ChCraterLayer` the
+sampler they go over, as their last argument, and they fill in only what it is
+too coarse to show at each place (`ChElevationSampler::GetResolution`): every
+crater where there is no data, those under some 30 km on a global model with
+7.6 km pixels, those under some 240 m on a site model with 59 m pixels. A
+crater is judged at its center, so none is cut off at a model's edge. The
+presets do this for the rasters given to `CreateSurface`, and a terrain file for
+its sampler. Without the sampler a layer adds all it has.
+
 Other filters reshape the terrain:
 
 | Filter | Effect |
@@ -166,7 +177,7 @@ Other filters reshape the terrain:
 
 ~~~{.cpp}
 // Start from the Moon's calibrated chain, then flatten a landing pad and exaggerate the result.
-auto chain = ChMoon().CreateFilterChain();
+auto chain = ChMoon().CreateFilterChain(surface->GetSampler());
 auto flat = chrono_types::make_shared<ChFunctionFilter>([](double, double, double, double) { return -2230.0; });
 chain->AddFilter(chrono_types::make_shared<ChRegionFilter>(flat, 30.74, 20.18, 30.76, 20.20, 0.005));
 chain->AddFilter(chrono_types::make_shared<ChScaleFilter>(2.0));
@@ -203,25 +214,90 @@ surface simulation covers, and no more. The plane leaves the sphere by
 d^2 / 2R at a distance d from the origin: on the Moon 0.3 m at 1 km and 7 m at
 5 km. The planet is large in what is drawn, not in what the dynamics see.
 
+`ChPlanetVisualizationVSG` draws the planet round, with its horizon and its night
+side. Each frame it rolls the planet along under the camera, so that the round
+ground touches the flat one there (`ChTilePlacement::RollTo`). What stands on the
+ground near the camera is drawn standing on it, and the difference farther away,
+d^2 / 2R again but from the camera, stays under a pixel for the first kilometers.
+
+A system that leaves the ground behind, such as one of a lander on its way down
+from orbit, has no use for a flat frame. Construct the plugin with
+`ChTilePlacement::Shape::SPHERE` and the planet stays put and round in that
+system: the frame is still east, north and up at the site, but a straight line in
+it is straight in space, and gravity is for you to point at the center, which
+`ChTilePlacement::ToPlanet` gives positions from. `PlanetTerrain` puts contact
+under the last meters, where the two frames agree to better than a tenth of a
+millimeter.
+
 When a tile splits into finer ones, and when those merge back, is decided by a
 `ChLodCriterion` set with `ChPlanetQuadtree::SetLodCriterion`:
 
 | Rule | A tile splits when |
 |---|---|
-| `ChScreenSpaceLod` | its vertices would be more than a number of pixels apart on screen (the default: 20) |
+| `ChScreenSpaceLod` | its vertices would be more than a number of pixels apart on screen (the default: 7) |
 | `ChDistanceLod` | the camera comes within a number of tile widths of it |
 
 Rules that count pixels count those of the view given with
 `ChPlanetQuadtree::SetViewport`, 1080 pixels tall with a 45 degree field of
 view until it is called. `ChPlanetVisualizationVSG` calls it from its window
 and camera every frame, so the detail on screen holds when the window is
-resized; `SetLodFromWindow(false)` on the plugin stops it. To draw finer or
-coarser ground, set a `ChScreenSpaceLod` with another pixel count.
+resized; `SetLodFromWindow(false)` on the plugin stops it. It also gives the cone
+the view covers (`ChPlanetQuadtree::SetViewCone`): with a lens longer than a 45
+degree field of view, only the tiles in or near the picture are refined for it.
+To draw finer or coarser ground, set a `ChScreenSpaceLod` with another pixel
+count.
+
+The change of detail is not meant to be seen. `ChPlanetVisualizationVSG` moves
+the vertices of a tile to the shape of its parent as they near the distance at
+which the parent splits, so a tile looks the same as what it replaces, and the
+same along an edge as a coarser neighbor. That takes a rule by which all the
+tiles of a level split at one distance, `ChLodCriterion::GetSplitDistance`, as
+both rules above do, and tiles that split at least two of their widths away: 10
+pixels or fewer between vertices at 1080 pixels and 45 degrees. With a coarser
+setting some edges between levels show. A renderer of your own gets the
+distances from `ChPlanetQuadtree::GetMorphRange`, and the parent's shape from
+each `ChTileVertex`.
+
+A mesh only shows a crater once several of its vertices fall in it, when the
+crater is already tens of pixels across. The VSG plugin therefore shades every
+tile with a normal map of the surface four times finer than its vertices
+(`ChTileNormalsVSG`), so craters come into sight a few pixels across. Its
+coarser levels are the map of the parent tile, which keeps the change between
+levels unseen here too.
+
+The terrain casts shadows once the Sun is fixed in the planet's sky with
+`ChPlanetVisualizationVSG::SetSunDirection`, a planet-centered direction. The
+share of the Sun's disk each texel of those maps sees over the terrain around it
+is worked out when its tile is built (`ChTileSunlight`), so it costs nothing per
+frame, reaches as far as the horizon, and puts the night side in the dark.
+Objects neither cast nor receive these shadows; those are
+`ChVisualSystemVSG::EnableShadows`, out to 500 m.
+
+The plugin builds tiles on a thread of its own and draws the coarser ones until
+they are ready, so a frame never waits for terrain. Where every picture must show
+the full detail however long it takes, as for a video, call
+`ChPlanetVisualizationVSG::SetLoadInBackground(false)`.
+
 Derive from `ChLodCriterion` for a rule of your own: it is told the
 tile's level, extent, vertex spacing, elevation range and distance from the
 viewpoint, and the resolution of the view. Whatever the rule, the quadtree does not refine tiles below the
 camera's horizon, nor past its maximum zoom. Call `Update` with the camera position
 whenever the view should follow it; splits are complete when it returns.
+
+The finest tiles, zoom 19 unless `SetMaxZoom` says otherwise, have cells of about
+1.5 cm on the Moon and 5 cm on the Earth. Below that the VSG plugin draws detail
+per pixel: small relief that catches the light, and variation of the ground's
+color. `ChPlanetVisualizationVSG::SetGroundDetail` takes a `ChGroundDetail` with
+its strength, sizes and the color of patches of other ground, such as bare soil
+in grass. It is for looks alone: neither physics nor `ChPlanetSurface` has it.
+Where a `ChDeformationFilter` has the ground compacted, its relief is pressed flat
+along with the mesh's (`SetFlattenDepth`, `SetFlattenStrength`).
+
+`SetGroundImage` drapes an image over the ground. `ChPlanetPreset::GetGroundImage`
+returns the one a preset has of its whole body: on the Moon a color map with the
+maria, the highlands and the rays of young craters, which is what is seen of it
+from orbit. On a body without an atmosphere also turn the ambient light down
+(`ChVisualSystemVSG::SetAmbientLightFraction`), or its night side glows.
 
 
 # Run-time deformation {#planet_deformation}
@@ -317,12 +393,14 @@ Each folder of `src/chrono_planet` holds one concern:
 |---|---|
 | `core/` | Internal helpers: one header of shared math and lattice hashing, and Perlin noise |
 | `samplers/` | The sampler interface and generic samplers |
-| `dem/` | GeoTIFF stacks (GDAL stays inside this folder's sources) |
+| `dem/` | GeoTIFF stacks, and the catalog of elevation models with their download (GDAL stays inside this folder's sources) |
 | `filters/` | The filter interface, filter chains, general filters, deformation |
-| (top level) | The body, site frame, level-of-detail schedule, geographic grid, and the surface; and what renderers share: placing tiles in a site's frame (`ChTilePlacement.h`), marking compacted ground, cutting holes |
+| (top level) | The body, site frame, level-of-detail schedule, geographic grid, and the surface; rocks as bodies (`ChRockBodies.h`); and what renderers share: placing tiles in a site's frame (`ChTilePlacement.h`), marking compacted ground, cutting holes |
 | `procedural/` | Relief layers and their internal field helpers |
 | `geometry/` | Rock shape meshes, for rendering and collision |
 | `lod/` | The quadtree and tile mesh building; `ChPlanetQuadtree.h` and `ChTileMesh.h` are its public face |
+| `painters/` | What decides how the ground looks, for any renderer: the painter interface, images, deformation coloring |
+| `terrain_file/` | Terrain files in JSON, and the registry of the types they can name |
 | `planets/` | Preset planets, built only on the public API: the base class `ChPlanetPreset` and the Moon (`moon/ChMoon.h`) |
 | `visualization/` | The VSG plugins (terrain, and meshes that change from frame to frame), in their own library |
 
@@ -337,8 +415,8 @@ The terrain model never includes rendering code: the surface knows zoom
 levels only through `ChLevelOfDetail`.
 
 Only public headers are installed. `core/`, the tile building behind
-`ChPlanetQuadtree`, `GeoTIFFLoader.h` and `FieldGrid.h` are internal to the
-library.
+`ChPlanetQuadtree` and a few helpers next to what uses them (those without the
+`Ch` prefix) are internal to the library.
 
 Physics terrains built on a surface (`PlanetTerrain`, `PlanetSCMTerrain`,
 `PlanetCRMWindow`) live in Chrono::Vehicle, next to the terrains they derive
@@ -385,44 +463,82 @@ and sampler APIs above; the caching and GDAL implementation stay internal.
 
 ## On-demand sampling
 
-Tiles are built when `ChPlanetQuadtree::Update` needs them; there is no
-background prefetch queue or camera extrapolation. A split is fully built
-before the update returns. This simplifies ownership and shutdown, but
-entering detailed terrain can make an update take longer. SCM likewise samples
+Tiles are built when `ChPlanetQuadtree::Update` needs them, and a split is
+fully built before the update returns; nothing is fetched ahead of the camera.
+Entering detailed terrain can therefore make an update take longer, which is why
+the VSG plugin calls it on a thread of its own. SCM likewise samples
 previously unseen nodes on demand and retains its height cache.
 
 
 # Extending the module {#planet_extending}
 
-**Your own sampler.** Derive from `ChElevationSampler` and implement
-`GetHeight(lon, lat, spacing)`, returning `kNoData` (NaN) where you have no data.
-The spacing is the angle on the body, in degrees, the query samples at: use it to pick among resolutions if you
-hold several, and ignore it otherwise. A sampler never sees a quadtree zoom.
-Override `GetHeightGrid` if you can evaluate a whole grid faster than point by
-point; it marks samples with no data the same way. Install it with `ChPlanetSurface::SetSampler`, or
-use it as the fallback.
+Every layer has a place for code of your own, kept in your own project. The
+module's own types use the same places and no others.
 
-**Your own filter.** Derive from `ChSurfaceFilter` and implement
-`Apply(lon, lat, spacing, height)`, returning the new height. It must be
-deterministic and thread-safe. Override `ApplyGrid` for speed; it must match
-`Apply` to rounding. For a filter that only adds height, derive from
-`ChReliefLayer` instead.
+| To change | Derive from, or give | Plug it in with |
+|---|---|---|
+| where heights come from | `ChElevationSampler` | `ChPlanetSurface::SetSampler`, `SetFallback`, `ChPlanetPreset::CreateSurface` |
+| what is done to them | `ChSurfaceFilter`; `ChReliefLayer` if it only adds | `ChPlanetSurface::AddFilter` |
+| ground that changes during a run | `ChDynamicFilter` | `ChPlanetSurface::CreateView`, `AddFilter` |
+| how many craters or rocks of each size | `ChSizeFrequency` | `ChCraterLayer::Params`, `ChRockLayer::Params` |
+| where rocks lie | `ChRockField` | `AddFilter` if it is also a filter, `ChRockBodies::SetRockField` |
+| what shapes rocks have | `ChRockShape` | `ChRockShapeLibrary::AddShape` |
+| what body a rock becomes | `ChRockBodies` | override `CreateBody` |
+| where detail goes | `ChLodCriterion` | `ChPlanetQuadtree::SetLodCriterion` |
+| how the ground looks | `ChTilePainter` | `ChPlanetVisualizationVSG::AddPainter`, `ChPlanetVisualMesh::AddPainter` |
+| how an elevation model is obtained | a function that makes the file | `ChDemEntry::download`, `ChDemCatalog::Add` |
+| which planets there are | `ChPlanetPreset` | `ChPlanetPreset::Register` |
+| what a terrain file can name | a function that reads its entry | `ChPlanetTerrainFactory::RegisterSampler`, `RegisterFilter`, `RegisterDistribution` |
+| what draws the planet | nothing: read `ChPlanetQuadtree::GetMeshes` | `ChTilePlacement::BuildMesh` makes triangle meshes of the tiles |
 
-**Your own relief layer.** Derive from `ChReliefLayer` and implement
-`GetHeight(lon, lat, spacing)`. It must be deterministic and thread-safe, and
-should fade out features smaller than a few `spacing`s. Override `AddToGrid`
-for speed; it must match `GetHeight` to rounding.
+`src/tests/unit_tests/planet/utest_PLANET_extension.cpp` does most of these in a
+few lines each. What is fixed: bodies are spheres, tiles are laid out in longitude and
+latitude, and the detail the VSG plugin draws below the mesh has settings
+(`ChGroundDetail`) but no code of yours.
+
+**Samplers** implement `GetHeight(lon, lat, spacing)`, returning `kNoData` (NaN)
+where they have no data. The spacing is the angle on the body, in degrees, the
+query samples at: use it to pick among resolutions if you hold several, and ignore
+it otherwise. A sampler never sees a quadtree zoom. Override `GetHeightGrid` if you
+can evaluate a whole grid faster than point by point, and `GetResolution` to say how
+fine your data is at a place, so that relief layers do not double what it shows; by
+default it makes no claim and they add everything.
+
+**Filters** implement `Apply(lon, lat, spacing, height)`, returning the new height;
+relief layers implement `GetHeight(lon, lat, spacing)`, the height they add. Both
+must be deterministic and thread-safe, and should fade out features smaller than a
+few `spacing`s. Override `ApplyGrid` or `AddToGrid` for speed; they must match the
+function for one point to rounding.
+
+**Dynamic filters** are filters that also say what they changed (`GetChanges`). The
+quadtree rebuilds the tiles that shows on, and tells renderers how far each vertex
+has moved (`ChTileMesh::changes`). Override `GetFlattening` where the ground is left
+smooth, so that no fine detail is drawn on it. The quadtree may ask from another
+thread than the one that changes the filter, so guard its state with a mutex.
+
+**Painters** are to a renderer what filters are to a surface: each tile starts with
+the terrain's material, and each painter in turn changes the material, the texture
+coordinates or the vertex colors. This one shows where it is steep:
+
+~~~{.cpp}
+class SlopePainter : public ChTilePainter {
+    void Paint(const ChTileMesh& tile, ChTileLook& look) const override {
+        look.colors.clear();
+        for (const ChTileVertex& vertex : tile.vertices)
+            look.colors.push_back(std::hypot(vertex.slope[0], vertex.slope[1]) > 0.3 ? ChColor(1, 0, 0) : ChColor(1, 1, 1));
+    }
+};
+vis_planet->AddPainter(chrono_types::make_shared<SlopePainter>());
+~~~
+
+A painter whose colors change during a run goes with a dynamic filter that leaves the
+heights alone and reports where to paint again.
 
 **Finding filters.** `ChPlanetSurface::FindFilter<T>()` returns the first
 filter of a type, looking inside chains and filters that wrap others (a filter
 of your own that wraps others lists them in `GetChildren`). Ask for an
 interface where there is one: `FindFilter<ChRockField>()` finds whatever places
 rocks, the module's `ChRockLayer` or a field of your own.
-
-**Your own rocks.** Derive from `ChRockField` to place rocks your own way, and
-add shapes to a `ChRockShapeLibrary` (start from a copy of
-`ChRockShapeLibrary::GetDefault()`, or from an empty one) to give them meshes of
-your own.
 
 
 # Presets and terrain files {#planet_presets}
@@ -436,23 +552,30 @@ surface from those. Code that should run on any planet takes a
 `ChMoon` is the module's preset: radius 1737.4 km, gravity 1.62 m/s^2, crater
 classes from 80 km down to 1.25 m with the Pike (1977) lunar depth and rim
 laws, a 2% boulder cover, regolith roughness, and meter-scale fallback noise.
-Its catalog holds LOLA elevation models, looked up in `data/planet/moon` (see
-the README there):
+Its catalog holds elevation models. Those not yet in `data/planet/moon` under the
+Chrono data directory are downloaded there when they are first used, from NASA and
+the USGS (see the README there). `ChDemCatalog::Fetch` does that ahead of time, for a machine
+that will be offline. An entry of your own can name its source in the same way
+(`ChDemEntry::download`, usually a `ChRasterDownload`), and `ChMoon::SiteDem` makes one for any site within 60 degrees
+of the equator or south of 80 S:
 
-| Name | Model | Role | Shipped |
+| Name | Model | Role | Download |
 |---|---|---|---|
-| `ChMoon::DEM_GLOBAL_LOW_RES` | global, 4 px/deg (~7.6 km) | base | yes |
-| `ChMoon::DEM_GLOBAL` | global, 64 px/deg (~474 m) | base | no, 480 MB |
-| `ChMoon::DEM_APOLLO17_LANDING_SITE` | Apollo 17 region, 1024 px/deg (~30 m) | overlay | yes |
-| `ChMoon::DEM_APOLLO17_SLDEM2015` | SLDEM2015 around Apollo 17, 512 px/deg (~59 m) | overlay | no, 100 MB |
-| `ChMoon::DEM_APOLLO17_NAC_DTM` | LROC NAC DTM of Taurus-Littrow, 5 m/px | overlay | no, 463 MB |
+| `ChMoon::DEM_GLOBAL_LOW_RES` | global, 4 px/deg (~7.6 km) | base | 2 MB |
+| `ChMoon::DEM_GLOBAL_MEDIUM_RES` | global, 16 px/deg (~1.9 km) | base | 28 MB |
+| `ChMoon::DEM_GLOBAL` | global, 64 px/deg (~474 m) | base | 531 MB |
+| `ChMoon::DEM_APOLLO17_SLDEM2015` | SLDEM2015 around Apollo 17, 512 px/deg (~59 m) | overlay | 6 MB |
+| `ChMoon::DEM_APOLLO17_NAC_DTM` | LROC NAC DTM of Taurus-Littrow, 5 m/px | overlay | 463 MB |
+| `ChMoon::DEM_SOUTH_POLE` | LOLA, 80 degrees south to the pole, 320 m/px | overlay | 13 MB |
+| `ChMoon::DEM_MONS_MOUTON` | LOLA, 40 x 40 km of Mons Mouton, 150 km from the south pole, 20 m/px | overlay | 13 MB |
 
 ~~~{.cpp}
 ChMoon moon;
-auto surface = moon.CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_LANDING_SITE});
+auto surface = moon.CreateSurface(std::vector<std::string>{ChMoon::DEM_GLOBAL_LOW_RES, ChMoon::DEM_APOLLO17_SLDEM2015});
 auto no_data = moon.CreateSurface();                                    // fallback and relief only
 auto my_data = moon.CreateSurface({ChGeoTiffSource{"my_site.tif"}});         // rasters of your own
-moon.AddDem({"my_site", "my_site.tif", true, "a site of mine"});        // or add them to the catalog, here as an overlay
+moon.GetDems().Add({"my_site", "my_site.tif", true, "a site of mine"});  // or add them to the catalog, here as an overlay
+moon.GetDems().Add(ChMoon::SiteDem("tycho", -11.4, -43.3));              // SLDEM2015 around a site, by longitude and latitude
 ~~~
 
 **Crater counts from the literature.** A crater layer takes either a density
@@ -494,13 +617,13 @@ measured from terrain: its numbers were chosen to give hills a vehicle can
 drive.
 
 **A planet of your own.** Derive from `ChPlanetPreset`: implement `GetBody`,
-override `CreateFallback` and `CreateFilterChain`, and call `AddDem` in the
-constructor for each elevation model. `ChMoon.h` is the example. Register it
+override `CreateFallback` and `CreateFilterChain`, and add its elevation models to
+`GetDems` in the constructor. `ChMoon.h` is the example. Register it
 with `ChPlanetPreset::Register("Name", ...)` to make it available to terrain
 files by name.
 
-**Terrain files.** `ReadSurfaceJSON` (in `ChPlanetTerrainFile.h`) builds a
-surface from a JSON file, so a terrain can be changed without recompiling:
+**Terrain files.** A `ChPlanetTerrainFile` describes a terrain in JSON, so that it
+can be changed without recompiling. `CreateSurface` builds the surface:
 
 ~~~{.json}
 {
@@ -517,10 +640,19 @@ preset, `"Fallback"` and `"Filters"` default to the preset's; giving
 at that place in the list. File paths are relative to the terrain file. The
 module's sampler types are `Rasters`, `Noise` and `Constant`; its
 filter types are `Preset`, `Chain`, `Base Relief`, `Craters`, `Rocks`,
-`Roughness`, `Scale`, `Clamp` and `Region`. Each takes the parameters of its
+`Roughness`, `Scale`, `Clamp` and `Region`; its distributions of crater sizes are
+`Power Law`, `Neukum` and `Minimum`. Each takes the parameters of its
 class under the same names, capitalized and spaced. A misspelled entry or an
-unknown type is an error that names it. `data/planet/moon/apollo17.json` is an
-example, and the planet demos take a terrain file as their one argument.
+unknown type is an error that names it. `data/planet/moon/apollo17.json` and
+`mons_mouton.json`, near the Moon's south pole, are examples, and the planet
+demos take a terrain file as their one argument.
+
+A terrain file can name the place it is about, which `GetSite` returns. The
+demos put their site frame there:
+
+~~~{.json}
+"Site": {"Longitude": 35.765, "Latitude": -84.976}
+~~~
 
 A terrain file can also name an image of the ground from above, for a
 renderer to drape over the terrain inside the rectangle it covers:
@@ -529,19 +661,18 @@ renderer to drape over the terrain inside the rectangle it covers:
 "Imagery": {"File": "site.jpg", "Min Longitude": -110.857, "Min Latitude": 38.3565, "Max Longitude": -110.727, "Max Latitude": 38.4565}
 ~~~
 
-`ReadGroundImageJSON` reads it into a `ChGroundImage`, and
+`GetGroundImage` returns it as a `ChGroundImage`, and
 `ChPlanetVisualizationVSG::SetGroundImage` draws it. The image is north up
 with pixels evenly spaced in longitude and latitude, and is one texture over
 the whole rectangle, so it is sharp from a distance and soft under the wheels.
 It plays no part in the surface or the physics.
 
-To make a type of your own usable in files, register a function that builds it
-from its entry:
+To make a sampler, filter or distribution of your own usable in files, register a
+function that builds it from its entry. A member it does not ask for is an error:
 
 ~~~{.cpp}
-ChPlanetTerrainFactory::RegisterFilter("Dunes", [](const rapidjson::Value& entry, const ChPlanetTerrainFactory::Context& context) {
-    ChPlanetTerrainFactory::CheckMembers(entry, "filter \"Dunes\"", {"Height"});
-    return chrono_types::make_shared<MyDuneLayer>(context.body, entry["Height"].GetDouble());
+ChPlanetTerrainFactory::RegisterFilter("Dunes", [](ChTerrainFileEntry& entry, const ChPlanetTerrainFactory::Context& context) {
+    return chrono_types::make_shared<MyDuneLayer>(context.body, entry.Required<double>("Height"));
 });
 ~~~
 
@@ -571,7 +702,9 @@ radius (`"body": {"type": "sphere", "radius_m": 1737400}`). Chrono's filters
 still apply after it, so a `ChDeformationFilter` gives ruts as on any surface;
 leave out relief layers that would double what the terrain already has.
 `data/planet/moon/terraingen.json` is a terrain file that does this, and the
-planet demos take it as their argument.
+planet demos take it as their argument. Its configuration, `terraingen_config.json`
+beside it, makes an old highland surface: hills, craters from 0.4 m to 60 km,
+roughness and boulders.
 
 Two things differ from the module's own layers. Heights come back in single
 precision. And with TerrainGen 0.3.0 a grid of a terrain with craters and the
@@ -591,7 +724,8 @@ against 0.3.0.
   square kilometer at every latitude. Their shapes are still measured east and
   north on a flat patch about each sample, so within a few of a crater's
   diameters of a pole they are distorted. The roughness layer's noise is laid
-  out in longitude and latitude and is finer east to west toward the poles.
+  out in bands of latitude, each joined to the next, and is true to scale east
+  to west within 12%.
 - The swell (`ChBaseReliefLayer`) is single-precision noise: good to some
   0.02 mm in 700 m, and too coarse for wavelengths under a few kilometers on a
   body the size of Earth.

@@ -74,7 +74,26 @@ const std::vector<unsigned int>& ChTileMesh::GetIndices(int level) {
     return tables[std::clamp(level, 0, kMaxDistinctLevel)];
 }
 
-std::uint64_t ChTileMesh::nextId() {
+double ChTileMesh::GetSpacing() const {
+    return height / ChLevelOfDetail::GetDivisions(level);
+}
+
+ChTileMesh::Change ChTileMesh::GetChange(const ChVector2d& place) const {
+    if (changes.empty())
+        return {0, 0};
+    const int divisions = ChLevelOfDetail::GetDivisions(level);
+    const double x = std::clamp(place.x(), 0.0, 1.0) * divisions, y = std::clamp(place.y(), 0.0, 1.0) * divisions;
+    const int column = std::min(static_cast<int>(x), divisions - 1), row = std::min(static_cast<int>(y), divisions - 1);
+    const float east = static_cast<float>(x - column), north = static_cast<float>(y - row);
+    const Change* south_west = &changes[static_cast<size_t>(row) * (divisions + 1) + column];
+    const Change* north_west = south_west + divisions + 1;
+    auto between = [&](float Change::*of) {
+        return (south_west[0].*of * (1 - east) + south_west[1].*of * east) * (1 - north) + (north_west[0].*of * (1 - east) + north_west[1].*of * east) * north;
+    };
+    return {between(&Change::own), between(&Change::parent)};
+}
+
+std::uint64_t ChTileMesh::NextId() {
     static std::atomic<std::uint64_t> n{1};
     return n++;
 }

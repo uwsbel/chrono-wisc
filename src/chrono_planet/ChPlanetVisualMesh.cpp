@@ -32,8 +32,8 @@ double Ease(double s) {
 
 }  // namespace
 
-ChPlanetVisualMesh::ChPlanetVisualMesh(ChSystem* sys, std::shared_ptr<ChPlanetQuadtree> world, const ChSiteFrame& site)
-    : m_world(std::move(world)), m_site(site), m_placement(site), m_max_distance(5000.0), m_mesh_version(~0ull), m_num_tiles(0), m_num_triangles(0), m_num_rebuilds(0) {
+ChPlanetVisualMesh::ChPlanetVisualMesh(ChSystem* sys, std::shared_ptr<ChPlanetQuadtree> quadtree, const ChSiteFrame& site)
+    : m_quadtree(std::move(quadtree)), m_site(site), m_placement(site), m_max_distance(5000.0), m_mesh_version(~0ull), m_num_tiles(0), m_num_triangles(0), m_num_rebuilds(0) {
     m_material = chrono_types::make_shared<ChVisualMaterial>();
     m_material->SetDiffuseColor(ChColor(0.42f, 0.41f, 0.39f));
     m_material->SetRoughness(0.95f);
@@ -49,14 +49,11 @@ ChPlanetVisualMesh::ChPlanetVisualMesh(ChSystem* sys, std::shared_ptr<ChPlanetQu
 ChPlanetVisualMesh::~ChPlanetVisualMesh() {}
 
 void ChPlanetVisualMesh::SetMaterial(std::shared_ptr<ChVisualMaterial> material) {
+    for (auto& tile : m_tiles)
+        for (auto& used : tile.second->GetMaterials())
+            if (used == m_material)
+                used = material;
     m_material = std::move(material);
-    for (auto& tile : m_tiles) {
-        auto& materials = tile.second->GetMaterials();
-        if (materials.empty())
-            materials.push_back(m_material);
-        else
-            materials[0] = m_material;
-    }
 }
 
 void ChPlanetVisualMesh::SetCompaction(std::shared_ptr<ChDeformationFilter> filter, std::shared_ptr<ChVisualMaterial> material, double min_depth) {
@@ -81,10 +78,10 @@ void ChPlanetVisualMesh::AddHole(const ChSiteRegion& hole) {
 bool ChPlanetVisualMesh::Update(const ChVector3d& viewpoint, double time) {
     // The viewpoint on the planet, for the LOD
     const ChVector3d viewpoint_planet = m_placement.ToPlanet(viewpoint);
-    m_world->Update(viewpoint_planet);
+    m_quadtree->Update(viewpoint_planet);
 
     // Tiles easing in change shape every update until they are done.
-    const auto version = m_world->GetMeshSetVersion();
+    const auto version = m_quadtree->GetMeshSetVersion();
     if (version == m_mesh_version && m_morphs.empty())
         return false;
     m_mesh_version = version;
@@ -102,14 +99,13 @@ void ChPlanetVisualMesh::Rebuild(const ChVector3d& viewpoint_planet, double time
     model->Clear();
     m_num_triangles = 0;
     std::uint64_t last_id = m_last_id;
-    for (const ChTileMesh* tile : m_world->GetMeshes()) {
-        const ChVector3d center(tile->centerX, tile->centerY, tile->centerZ);
-        if ((center - viewpoint_planet).Length() - tile->radius > m_max_distance)
+    for (const ChTileMesh* tile : m_quadtree->GetMeshes()) {
+        if ((tile->center - viewpoint_planet).Length() - tile->radius > m_max_distance)
             continue;
         last_id = std::max(last_id, tile->id);
 
         auto morphing = m_morphs.find(tile->id);
-        if (morphing == m_morphs.end() && m_morph_time > 0 && m_num_rebuilds > 0 && tile->fromSplit && tile->id > m_last_id)
+        if (morphing == m_morphs.end() && m_morph_time > 0 && m_num_rebuilds > 0 && tile->from_split && tile->id > m_last_id)
             morphing = m_morphs.emplace(tile->id, time).first;
         double morph = 1;
         if (morphing != m_morphs.end()) {
@@ -140,19 +136,25 @@ void ChPlanetVisualMesh::Rebuild(const ChVector3d& viewpoint_planet, double time
 }
 
 std::shared_ptr<ChVisualShapeTriangleMesh> ChPlanetVisualMesh::BuildShape(const ChTileMesh& tile, double morph) const {
+    ChTileLook look{m_material, {}, {}};
+    for (const auto& painter : m_painters)
+        painter->Paint(tile, look);
+
     const auto mesh = m_placement.BuildMesh(tile, morph);
+    if (!look.uvs.empty())
+        mesh->GetCoordsUV() = std::move(look.uvs);
+    mesh->GetCoordsColors() = std::move(look.colors);
     auto shape = chrono_types::make_shared<ChVisualShapeTriangleMesh>();
     shape->SetMesh(mesh);
     shape->SetMutable(false);  // never edited: a changed tile comes back as a new tile
-    shape->AddMaterial(m_material);
+    shape->AddMaterial(look.material);
 
     // A tile with no compacted ground keeps a single material, like any other.
     if (m_compaction && mesh->GetNumTriangles() > 0) {
         std::vector<double> min_depths;
         for (const auto& level : m_compaction_levels)
             min_depths.push_back(level.min_depth);
-        const double spacing = m_world->GetSurface()->GetSampleSpacingAtZoom(tile.level);
-        if (MarkCompaction(*mesh, GetTileDepths(tile, *m_compaction, spacing), min_depths))
+        if (MarkCompaction(*mesh, GetTileDepths(tile, *m_compaction), min_depths))
             for (const auto& level : m_compaction_levels)
                 shape->AddMaterial(level.material);
     }

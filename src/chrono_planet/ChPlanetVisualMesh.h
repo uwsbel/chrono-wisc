@@ -36,6 +36,7 @@
 #include "chrono_planet/ChTilePlacement.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
+#include "chrono_planet/painters/ChTilePainter.h"
 
 namespace chrono {
 namespace planet {
@@ -56,12 +57,16 @@ class CH_PLANET_API ChPlanetVisualMesh {
     using Shape = ChTilePlacement::Shape;
 
     /// Add the terrain body to `sys`. `site` maps planet coordinates into the system's frame.
-    ChPlanetVisualMesh(ChSystem* sys, std::shared_ptr<ChPlanetQuadtree> world, const ChSiteFrame& site);
+    ChPlanetVisualMesh(ChSystem* sys, std::shared_ptr<ChPlanetQuadtree> quadtree, const ChSiteFrame& site);
     ~ChPlanetVisualMesh();
 
     /// Material of the terrain shape (default: gray, Lambertian-like).
     void SetMaterial(std::shared_ptr<ChVisualMaterial> material);
     std::shared_ptr<ChVisualMaterial> GetMaterial() const { return m_material; }
+
+    /// Change the look of the ground from place to place (see ChTilePainter), in the order the painters are added. Applies
+    /// to tiles built after the call. How much of it shows depends on the renderer, which may not draw vertex colors.
+    void AddPainter(std::shared_ptr<const ChTilePainter> painter) { m_painters.push_back(std::move(painter)); }
 
     /// Draw ground that a deformation filter has lowered by more than `min_depth` (m) with another material,
     /// such as a darker one for regolith compacted by wheels. The lowering is sampled at the tile's vertices and
@@ -107,7 +112,7 @@ class CH_PLANET_API ChPlanetVisualMesh {
     bool Update(const ChVector3d& viewpoint, double time);
 
     std::shared_ptr<ChBody> GetBody() const { return m_body; }
-    std::shared_ptr<ChPlanetQuadtree> GetWorld() const { return m_world; }
+    std::shared_ptr<ChPlanetQuadtree> GetQuadtree() const { return m_quadtree; }
     size_t GetNumTiles() const { return m_num_tiles; }
     size_t GetNumTriangles() const { return m_num_triangles; }
     unsigned int GetNumRebuilds() const { return m_num_rebuilds; }
@@ -118,11 +123,12 @@ class CH_PLANET_API ChPlanetVisualMesh {
     /// The visual shape of a tile: placed, with compacted ground marked and the holes cut.
     std::shared_ptr<ChVisualShapeTriangleMesh> BuildShape(const ChTileMesh& tile, double morph) const;
 
-    std::shared_ptr<ChPlanetQuadtree> m_world;
+    std::shared_ptr<ChPlanetQuadtree> m_quadtree;
     ChSiteFrame m_site;
     ChTilePlacement m_placement;
     std::shared_ptr<ChBody> m_body;
     std::shared_ptr<ChVisualMaterial> m_material;
+    std::vector<std::shared_ptr<const ChTilePainter>> m_painters;
     std::shared_ptr<ChDeformationFilter> m_compaction;              ///< source of the ground lowering, if any
     std::vector<CompactionLevel> m_compaction_levels;              ///< materials of lowered ground, by depth
     std::vector<ChSiteRegion> m_holes;                              ///< rectangles of site x/y left out

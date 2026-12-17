@@ -40,6 +40,7 @@
 
 #include "chrono_models/robot/curiosity/Curiosity.h"
 
+#include "chrono_planet/ChRockBodies.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
@@ -53,7 +54,6 @@
 #include "chrono_vsg/ChGuiComponentVSG.h"
 #include "chrono_vsg/ChVisualSystemVSG.h"
 
-#include "PlanetBoulderField.h"
 
 using namespace chrono;
 using namespace chrono::planet;
@@ -192,7 +192,7 @@ int main(int argc, char* argv[]) {
     terrain.SetContactMaterial(ground_mat);
     terrain.Initialize();
     // The ground body gets the family the boulders ignore; a rebuild creates a new body, so this is repeated then.
-    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+    terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
 
     // Rover, facing east, resting just above the highest ground under its wheels
     auto driver = chrono_types::make_shared<CuriosityDCMotorControl>();
@@ -220,8 +220,8 @@ int main(int argc, char* argv[]) {
     }
 
     // Boulder field, seeded around the site before the rover moves
-    PlanetBoulderField boulders(&sys, surface, site, ground_mat, rock_min_radius);
-    boulders.SetColor(ChColor(0.45f, 0.28f, 0.20f));
+    ChRockBodies boulders(&sys, surface, site, ground_mat, rock_min_radius);
+    boulders.SetColor(ChColor(0.66f, 0.43f, 0.32f));
     if (use_rocks)
         boulders.Update(chassis->GetPos(), rock_spawn_radius);
     std::cout << "Boulders around the site: " << boulders.GetNumRocks() << std::endl;
@@ -229,10 +229,17 @@ int main(int argc, char* argv[]) {
     // Visualization: quadtree tiles around the camera, plus the rover and rocks
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
     auto ground_vis = chrono_types::make_shared<ChVisualMaterial>();  // rust-colored regolith
-    ground_vis->SetDiffuseColor(ChColor(0.60f, 0.36f, 0.24f));
-    ground_vis->SetRoughness(0.95f);
+    ground_vis->SetDiffuseColor(ChColor(0.76f, 0.48f, 0.33f));
+    ground_vis->SetRoughness(1.0f);
     ground_vis->SetMetallic(0.0f);
     vis_planet->SetMaterial(ground_vis);
+    ChGroundDetail detail;  // patches of darker sand
+    detail.tone_wavelength = 160;
+    detail.tone_octaves = 10;
+    detail.tone_variation = 0.1;
+    detail.patch_color = ChColor(0.60f, 0.36f, 0.25f);
+    detail.patch_strength = 0.6;
+    vis_planet->SetGroundDetail(detail);
     vis_planet->SetWireframe(wireframe);
 
     RoverStats stats;
@@ -282,7 +289,7 @@ int main(int argc, char* argv[]) {
         // Keep the collision patch and the boulder field around the rover
         if (terrain.UpdatePatch(pos)) {
             ++stats.rebuilds;
-            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(PlanetBoulderField::kTerrainFamily);
+            terrain.GetGroundBody()->GetCollisionModel()->SetFamily(ChRockBodies::kTerrainFamily);
         }
         if (use_rocks && step % 200 == 0)
             boulders.Update(pos, rock_spawn_radius, vis.get());

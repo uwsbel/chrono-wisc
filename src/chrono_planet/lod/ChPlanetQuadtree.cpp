@@ -13,6 +13,7 @@
 // =============================================================================
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <stdexcept>
 #include <unordered_map>
@@ -35,6 +36,12 @@ constexpr int kMinRingTiles = 2, kMaxRingTiles = 90;
 // Tiles entirely below the camera's horizon are not refined. The horizon is taken on a sphere this far below both
 // the camera and the tile's lowest point, so terrain up to that deep between them cannot wrongly hide a tile.
 constexpr double kHorizonMarginM = 1000.0;
+
+// Where a tile is in its parent's shape, over the distance at which the parent splits: a little before it, as the
+// parent's distance is that of its nearest point on a smooth globe.
+constexpr double kMorphEnd = 0.97;
+// Bounds on where the change of shape starts, over where it ends.
+constexpr double kLongestMorph = 0.6, kShortestMorph = 0.9;
 
 // A root tile's place in the grid of root tiles: x counted east, wrapping round the body, and y counted north from the
 // south pole.
@@ -68,6 +75,9 @@ double pixelsPerRadian(double fov, int viewportHeight) {
     return 0.5 * viewportHeight / std::tan(0.5 * fov);
 }
 
+// The narrowest vertical field of view (radians) whose resolution tiles outside the view are refined for.
+constexpr double kAsideFov = CH_PI_4;
+
 // The rectangle a root tile covers.
 TileBounds rootTileBounds(const TileKey& key, double tileSizeDeg) {
     const double half = tileSizeDeg * 0.5;
@@ -97,18 +107,29 @@ struct ChPlanetQuadtree::Impl {
     double m_tile_size;       // root tile side, degrees
     int m_view_range;         // ring half-width in tiles at ground level
     std::shared_ptr<const ChLodCriterion> m_criterion = chrono_types::make_shared<ChScreenSpaceLod>();  // when tiles split and merge
-    double m_pixels_per_radian = pixelsPerRadian(CH_PI_4, 1080);  // of the view, at its center
+    double m_fov = CH_PI_4;           // vertical field of view of the view (radians)
+    int m_viewport_height = 1080;     // height of the view (pixels)
+    ViewCone m_view;                  // where the view looks
     int m_min_zoom = 0;               // tiles above the horizon split to at least this zoom
-    int m_max_zoom = 17;              // tiles never split past this zoom
+    int m_max_zoom = 19;              // tiles never split past this zoom
 
     LodParams Lod() const {
         const double root_width = util::deg2rad(m_tile_size) * m_radius;
-        return {m_criterion.get(), root_width, m_pixels_per_radian, kHorizonMarginM, m_min_zoom, m_max_zoom};
+        return {m_criterion.get(),
+                root_width,
+                pixelsPerRadian(m_fov, m_viewport_height),
+                pixelsPerRadian(std::max(m_fov, kAsideFov), m_viewport_height),
+                m_view,
+                m_radius,
+                kHorizonMarginM,
+                m_min_zoom,
+                m_max_zoom};
     }
     std::uint64_t m_seen_version = 0;  // latest filter change already in the tiles
-    long long m_rebuilt = 0;           // tiles rebuilt for changes
+    std::atomic<long long> m_rebuilt{0};  // tiles rebuilt for changes
     ChVector3d m_camera;      // position at the last Update
     std::unordered_map<TileKey, std::unique_ptr<QuadtreeTile>, TileKeyHash> m_tiles;
+    std::atomic<int> m_num_roots{0};            // entries of m_tiles
     unsigned long long m_mesh_set_version = 0;  // bumped when the meshes of GetMeshes change
 };
 
@@ -190,6 +211,8 @@ void ChPlanetQuadtree::Impl::Step(const ChVector3d& camera) {
         changed = true;
     }
 
+    m_num_roots = static_cast<int>(m_tiles.size());
+
     const LodParams lod = Lod();
     for (auto& p : m_tiles) {
         changed = p.second->updateLOD(camera, lod) || changed;
@@ -215,11 +238,37 @@ void ChPlanetQuadtree::SetLodCriterion(std::shared_ptr<const ChLodCriterion> cri
 void ChPlanetQuadtree::SetViewport(double fov, int viewport_height) {
     if (!(fov > 0 && fov < CH_PI) || viewport_height <= 0)
         throw std::invalid_argument("ChPlanetQuadtree::SetViewport: needs a field of view in (0, pi) and a positive viewport height");
-    m_impl->m_pixels_per_radian = pixelsPerRadian(fov, viewport_height);
+    m_impl->m_fov = fov;
+    m_impl->m_viewport_height = viewport_height;
+}
+
+void ChPlanetQuadtree::SetViewCone(const ChVector3d& axis, double half_angle) {
+    if (!(axis.Length() > 0) || !(half_angle > 0))
+        throw std::invalid_argument("ChPlanetQuadtree::SetViewCone: needs an axis and a positive half angle");
+    m_impl->m_view = {axis.GetNormalized(), half_angle};
 }
 
 std::shared_ptr<const ChLodCriterion> ChPlanetQuadtree::GetLodCriterion() const {
     return m_impl->m_criterion;
+}
+
+ChMorphRange ChPlanetQuadtree::GetMorphRange(int level) const {
+    const LodParams lod = m_impl->Lod();
+    // Tiles of these levels are drawn at any distance
+    if (level <= lod.minLevel)
+        return {};
+    const double parent_split = lod.criterion->GetSplitDistance(lodTileOfLevel(level - 1, lod));
+    if (!(parent_split > 0))
+        return {};
+
+    // Finer tiles reach a diagonal of their parent past the distance at which that splits. They meet this level's tiles
+    // in their own shape up to there, if that leaves room for the change.
+    const ChLodTile tile = lodTileOfLevel(level, lod);
+    const double finer_reach = level < lod.maxLevel ? lod.criterion->GetSplitDistance(tile) + CH_SQRT_2 * tile.width : 0;
+    ChMorphRange range;
+    range.end = kMorphEnd * parent_split;
+    range.start = std::clamp(finer_reach, kLongestMorph * range.end, kShortestMorph * range.end);
+    return range;
 }
 
 void ChPlanetQuadtree::SetMinZoom(int zoom) {
@@ -243,7 +292,7 @@ int ChPlanetQuadtree::GetMaxZoom() const {
 }
 
 int ChPlanetQuadtree::GetNumRootTiles() const {
-    return static_cast<int>(m_impl->m_tiles.size());
+    return m_impl->m_num_roots;
 }
 
 std::shared_ptr<const ChPlanetSurface> ChPlanetQuadtree::GetSurface() const {

@@ -26,9 +26,10 @@
 #include <vector>
 
 #include "chrono_planet/ChApiPlanet.h"
+#include "chrono_planet/ChGroundImage.h"
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/ChPlanetSurface.h"
-#include "chrono_planet/dem/ChGeoTiffStack.h"
+#include "chrono_planet/dem/ChDemCatalog.h"
 #include "chrono_planet/filters/ChFilterChain.h"
 
 namespace chrono {
@@ -37,17 +38,9 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// An elevation model a preset knows where to find: a raster file in the preset's data directory.
-struct CH_PLANET_API ChDemEntry {
-    std::string name;         ///< what the model is asked for by
-    std::string file;         ///< file name, in the preset's data directory
-    bool overlay = false;     ///< as ChGeoTiffSource: a base raster, or an overlay laid over the base
-    std::string description;  ///< one line, for messages
-};
-
 /// Base class for a preset planet. A preset says what the planet is (GetBody), what its ground looks like where no
-/// elevation data covers it (CreateFallback) and what relief to add everywhere (CreateFilterChain), and it keeps a
-/// catalog of elevation models by name. From those it builds surfaces (CreateSurface), which are ordinary
+/// elevation data covers it (CreateFallback) and what relief to add everywhere (CreateFilterChain), and it knows
+/// elevation models of it by name (GetDems). From those it builds surfaces (CreateSurface), which are ordinary
 /// ChPlanetSurface objects that can be extended further.
 ///
 /// To add a planet, derive from this class, as planets/moon/ChMoon.h does. Code that should work on any planet takes
@@ -63,29 +56,25 @@ class CH_PLANET_API ChPlanetPreset {
     /// The ground where no elevation data covers it. Default: none, so the ground is at height 0 there.
     virtual std::shared_ptr<ChElevationSampler> CreateFallback() const { return nullptr; }
 
-    /// The relief added to the sampled ground: a new chain each call, which can be extended. Default: empty.
-    virtual std::shared_ptr<ChFilterChain> CreateFilterChain() const;
+    /// The relief added to the sampled ground: a new chain each call, which can be extended. `data` is the elevation
+    /// source it goes over, null for none: the chain should leave out what that shows already
+    /// (ChElevationSampler::GetResolution), which is not the same everywhere. Default: empty.
+    virtual std::shared_ptr<ChFilterChain> CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const;
 
-    /// Add an elevation model to the catalog, replacing one of the same name.
-    void AddDem(const ChDemEntry& entry);
-    /// The catalog, in the order the models were added.
-    const std::vector<ChDemEntry>& GetDems() const { return m_dems; }
-    /// A model of the catalog. Throws std::invalid_argument if there is none of that name.
-    const ChDemEntry& GetDem(const std::string& name) const;
+    /// The planet from above, all the way round, for a renderer to color the ground with. Default: none, an empty image.
+    virtual ChGroundImage GetGroundImage() const { return {}; }
 
-    /// The directory the catalog's files are looked up in.
-    void SetDataDir(const std::string& dir) { m_data_dir = dir; }
-    const std::string& GetDataDir() const { return m_data_dir; }
-
-    /// A model of the catalog as a raster source, ready for ChGeoTiffStack::AddSource.
-    ChGeoTiffSource GetDemSource(const std::string& name) const;
-    /// True if the model's file is present in the data directory.
-    bool IsDemAvailable(const std::string& name) const;
+    /// The elevation models known for this planet. Add to it to use one of your own by name.
+    ChDemCatalog& GetDems() { return m_dems; }
+    const ChDemCatalog& GetDems() const { return m_dems; }
 
     /// A surface of this planet with no elevation data: the body, the fallback and the filter chain.
     std::shared_ptr<ChPlanetSurface> CreateSurface(int zoom = 15) const;
-    /// A surface on models of the catalog, given by name in stacking order (see ChGeoTiffStack). Throws
-    /// std::runtime_error, naming the model and its file, if one is missing or cannot be used.
+
+    /// A surface on elevation data of any kind, null for none. The others here make a ChGeoTiffStack for it.
+    std::shared_ptr<ChPlanetSurface> CreateSurface(std::shared_ptr<ChElevationSampler> data, int zoom = 15) const;
+    /// A surface on models of the catalog, given by name in stacking order (see ChGeoTiffStack). Downloads those that
+    /// are missing (ChDemCatalog::Fetch). Throws std::runtime_error if one cannot be had or used.
     std::shared_ptr<ChPlanetSurface> CreateSurface(const std::vector<std::string>& dems, int zoom = 15) const;
     /// A surface on rasters of your own, in stacking order. Throws std::runtime_error if one cannot be used.
     std::shared_ptr<ChPlanetSurface> CreateSurface(const std::vector<ChGeoTiffSource>& rasters, int zoom = 15) const;
@@ -96,8 +85,7 @@ class CH_PLANET_API ChPlanetPreset {
     static std::shared_ptr<ChPlanetPreset> Create(const std::string& name);
 
   private:
-    std::vector<ChDemEntry> m_dems;
-    std::string m_data_dir;
+    ChDemCatalog m_dems;
 };
 
 /// @} planet_module

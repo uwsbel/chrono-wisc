@@ -159,7 +159,7 @@ std::vector<ChVector3d> rockPoints(int seed) {
         cut(points, ChVector3d(r * std::cos(phi), r * std::sin(phi), z), kind.reachMin + kind.reachSpan * hash01(seed, 30 + i, 7030));
     }
 
-    // Unit radius: the farthest point is at distance 1, so ChRockInstance::radiusM is the rock's scale
+    // Unit radius: the farthest point is at distance 1, so ChRockInstance::radius is the rock's scale
     double farthest = 0.0;
     for (const ChVector3d& point : points) {
         farthest = std::max(farthest, point.Length());
@@ -168,6 +168,16 @@ std::vector<ChVector3d> rockPoints(int seed) {
         point = point * (1.0 / farthest);
     }
     return points;
+}
+
+// Texture coordinates of a point on a face: the point seen along the axis the face looks along most, with one repeat
+// of the texture to the width of the rock.
+ChVector2d textureCoords(const ChVector3d& point, const ChVector3d& faceNormal) {
+    const ChVector3d facing(std::abs(faceNormal.x()), std::abs(faceNormal.y()), std::abs(faceNormal.z()));
+    if (facing.z() >= facing.x() && facing.z() >= facing.y()) {
+        return ChVector2d(point.x(), point.y()) * 0.5;
+    }
+    return (facing.x() >= facing.y() ? ChVector2d(point.y(), point.z()) : ChVector2d(point.x(), point.z())) * 0.5;
 }
 
 // The mesh over the points, with a vertex per face corner so that fracture edges can be sharp.
@@ -195,6 +205,7 @@ std::shared_ptr<ChTriangleMeshConnected> rockMesh(const std::vector<ChVector3d>&
     auto mesh = chrono_types::make_shared<ChTriangleMeshConnected>();
     mesh->GetCoordsVertices().reserve(faces.size() * 3);
     mesh->GetCoordsNormals().reserve(faces.size() * 3);
+    mesh->GetCoordsUV().reserve(faces.size() * 3);
     for (size_t i = 0; i < faces.size(); ++i) {
         for (int corner = 0; corner < 3; ++corner) {
             // A corner's normal: the mean of the faces at its point that lie within the crease angle of its own
@@ -207,10 +218,12 @@ std::shared_ptr<ChTriangleMeshConnected> rockMesh(const std::vector<ChVector3d>&
             const ChVector3d normal = unitOrUp(sum);
             mesh->GetCoordsVertices().push_back(points[faces[i][corner]]);
             mesh->GetCoordsNormals().push_back(Vdot(normal, faceNormals[i]) <= 0.0 ? faceNormals[i] : normal);
+            mesh->GetCoordsUV().push_back(textureCoords(points[faces[i][corner]], faceNormals[i]));
         }
         const int first = static_cast<int>(3 * i);
         mesh->GetIndicesVertices().emplace_back(first, first + 1, first + 2);
         mesh->GetIndicesNormals().emplace_back(first, first + 1, first + 2);
+        mesh->GetIndicesUV().emplace_back(first, first + 1, first + 2);
     }
     return mesh;
 }

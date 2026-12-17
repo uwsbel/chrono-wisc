@@ -49,6 +49,9 @@ namespace vsg3d {
 
 class ChVisualSystemVSGPlugin;
 
+/// Mask of a child of a vsg::Switch that is drawn but casts no shadow: VSG draws its shadow maps with the first bit.
+constexpr vsg::Mask kCastsNoShadowMask = vsg::MASK_ALL ^ 1;
+
 /// @addtogroup vsg_module
 /// @{
 
@@ -263,6 +266,10 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     /// Set the camera up vector (default: Z).
     void SetCameraVertical(CameraVerticalDir upDir);
 
+    /// Set the direction that points up on the screen, to roll the camera about its line of sight (default: the camera
+    /// vertical). It must not be parallel to the line of sight. This function must be called after Initialize().
+    void SetCameraUp(const ChVector3d& up);
+
     /// Add a camera to the VSG scene.
     /// Note that currently only one camera is supported.
     virtual int AddCamera(const ChVector3d& pos, ChVector3d targ = VNULL) override;
@@ -301,23 +308,43 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     bool ShadowsEnabled() const { return m_use_shadows; }
 
     /// Set light intensity (default: 1).
-    /// Directional light intensity is set to 100% of this value (clamped in the interval [0,1]), unless shadow are
-    /// enabled, in which case it is set to 80%.
-    /// Ambient light intensity is set to 10% of this value.
+    /// Directional light intensity is set to 100% of this value, unless shadow are enabled, in which case it is set to
+    /// 80%. A value above 1 overexposes the scene: surfaces of a light color turn plain white.
+    /// Ambient light intensity is set to a fraction of this value, see SetAmbientLightFraction.
     void SetLightIntensity(float intensity);
+
+    /// Set the ambient light, which reaches surfaces turned from the directional light, as a fraction of the light
+    /// intensity (default: 0.1). A body without an atmosphere has next to none. With shadows enabled, a light of twice
+    /// this fraction also shines from behind the camera.
+    /// This function must be called before Initialize().
+    void SetAmbientLightFraction(float fraction);
 
     /// Set azimuth and elevation angles for directional light (default: 3pi/4 and pi/4).
     /// With the positive x-axis taken as North direction, the azimuth angle, clamped to the interval [0, 2*pi], is
     /// measured counter-clockwise (i.e., N->W->S->E->N).
     /// The elevation angle, clamped to [-pi/2, pi/2], is measured from the horizontal plane - (x,y) in a Z-up world
     /// frame, or (x,z) in a Y-up world frame.
+    /// Can be called at any time. A sky texture stays as it was turned at initialization.
     void SetLightDirection(double azimuth, double elevation);
 
-    /// Set the camera field of view in degrees (default: 40).
-    void SetCameraAngleDeg(double angleDeg) { m_camera_angle_deg = angleDeg; }
+    /// Set the number of samples per pixel that smooth the edges of objects: 2, 4 or 8, as far as the device supports
+    /// them (default: 1, no smoothing).
+    /// This function must be called before Initialize().
+    void SetMultisampling(int samples);
+
+    /// Set the camera vertical field of view in degrees (default: 40). Can be called at any time.
+    void SetCameraAngleDeg(double angleDeg);
 
     /// Get the camera field of view in degrees.
     double GetCameraAngleDeg() const { return m_camera_angle_deg; }
+
+    /// Set the distance (m) from the camera past which nothing is drawn (default: 500).
+    /// Can be changed at any time. Depth precision does not suffer from a large value. Shadows are cast out to
+    /// 500 m at most, however far the scene is drawn.
+    void SetCameraFarDistance(double distance);
+
+    /// Get the distance from the camera past which nothing is drawn.
+    double GetCameraFarDistance() const { return m_camera_far_distance; }
 
     /// Set GUI font size (default: 13).
     void SetGuiFontSize(float size);
@@ -403,6 +430,10 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     /// Get a reference to the underlying shape builder.
     vsg::ref_ptr<ShapeBuilder> GetVSGShapeBuilder() const { return m_shapeBuilder; }
 
+    /// Compile a node built after Initialize, such as geometry a plugin adds under state it built earlier, so it can be
+    /// drawn. Data in it marked as dynamic (vsg::DYNAMIC_DATA) is uploaded again whenever it is dirtied.
+    void CompileNode(vsg::ref_ptr<vsg::Node> node);
+
     /// Get the ImGui texture for the specified colormap.
     vsg::ref_ptr<vsgImGui::Texture> GetColormapTexture(ChColormap::Type type) const { return m_colormap_textures.at(type); }
 
@@ -471,6 +502,7 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     vsg::dvec3 m_vsg_cameraEye = vsg::dvec3(-10.0, 0.0, 0.0);
     vsg::dvec3 m_vsg_cameraTarget = vsg::dvec3(0.0, 0.0, 0.0);
     vsg::ref_ptr<vsg::LookAt> m_lookAt;
+    vsg::ref_ptr<vsg::DirectionalLight> m_sun_light;
     vsg::ref_ptr<vsg::Camera> m_vsg_camera;
     bool m_camera_trackball;  ///< create a camera trackball control?
 
@@ -523,6 +555,9 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
   private:
     enum class ObjectType { BODY, LINK, FEA, OTHER };
     enum class PointPointType { SPRING, SEGMENT };
+
+    /// Direction in which the directional light shines, from its azimuth and elevation.
+    vsg::dvec3 GetSunLightDirection() const;
 
     /// Custom contact reporter to create contact normals and forces VSG nodes.
     class CreateContactsVSG : public ChContactContainer::ReportContactCallback {
@@ -689,8 +724,11 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     vsg::dvec3 m_camera_up_vector;
     bool m_yup;
     double m_camera_angle_deg;
+    int m_samples = 1;  ///< samples per pixel
+    double m_camera_far_distance = 500.0;  ///< distance of the far clipping plane
 
     double m_light_intensity;  ///< directional light intensity
+    double m_ambient_fraction = 0.1;  ///< ambient light intensity, relative to the directional light
     double m_elevation;        ///< directional light elevation (measured from
     double m_azimuth;          ///< directional light azimuth (measured from
 

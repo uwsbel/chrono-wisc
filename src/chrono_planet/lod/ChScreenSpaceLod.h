@@ -33,18 +33,21 @@ namespace planet {
 /// merges back when that falls under `max_pixels / merge_ratio`. The drawn detail is then the same at every distance,
 /// and holds when the view changes size or zoom.
 ///
-/// This is the quadtree's default, at 20 pixels. Close to the ground, in the quadtree's default view of 1080 pixels
-/// and 45 degrees, that is the detail of ChDistanceLod at one tile width.
+/// This is the quadtree's default, at 7 pixels. Keep to 10 or fewer: close to the ground, in the quadtree's default view
+/// of 1080 pixels and 45 degrees, 10 is the detail of ChDistanceLod at two tile widths, the least at which tiles of
+/// different levels meet without a seam (ChPlanetQuadtree::GetMorphRange). The number of tiles goes up as the pixels
+/// go down, by about half from 10 to 7 and as much again to 5.
 class CH_PLANET_API ChScreenSpaceLod : public ChLodCriterion {
   public:
     /// Throws std::invalid_argument if max_pixels is not positive or merge_ratio is under 1.
-    explicit ChScreenSpaceLod(double max_pixels = 20, double merge_ratio = 1.5);
+    explicit ChScreenSpaceLod(double max_pixels = 7, double merge_ratio = 1.1);
 
     /// Pixels covered by the distance between the tile's vertices, seen from the viewpoint.
     double GetPixels(const ChLodTile& tile) const;
 
     virtual bool ShouldSplit(const ChLodTile& tile) const override;
     virtual bool ShouldMerge(const ChLodTile& tile) const override;
+    virtual double GetSplitDistance(const ChLodTile& tile) const override;
 
   private:
     double m_max_pixels, m_merge_ratio;

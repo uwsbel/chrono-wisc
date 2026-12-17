@@ -106,6 +106,10 @@ class CH_PLANET_API ChDeformationFilter : public ChDynamicFilter {
     /// between the nodes, faded out on coarse meshes as the terrain has it.
     double GetDelta(double lon_deg, double lat_deg, double spacing_deg) const;
 
+    /// Share of the incoming terrain's finer relief pressed flat at a longitude and latitude (degrees), from 0 to 1, as
+    /// seen at a relief spacing (degrees): for detail a renderer adds that the terrain does not have.
+    virtual double GetFlattening(double lon_deg, double lat_deg, double spacing_deg) const override;
+
     /// Number of nodes holding a change.
     size_t GetNumNodes() const;
 
@@ -121,6 +125,8 @@ class CH_PLANET_API ChDeformationFilter : public ChDynamicFilter {
     double Weight(double spacing_deg) const;
     // Bilinear height change at site coordinates; caller holds the lock.
     double DeltaAt(double x, double y) const;
+    // Share of finer relief pressed flat by a height change seen at visibility w.
+    double FlatteningBy(double delta, double w) const;
     // The incoming height at site coordinates with the change applied, at visibility w; caller holds the lock.
     double HeightAt(double x, double y, double w, double height) const;
     // Lon/lat rectangle of a node box, padded one node for the bilinear reach.

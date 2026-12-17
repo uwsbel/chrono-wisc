@@ -12,7 +12,6 @@
 // Authors: bgwitt
 // =============================================================================
 
-#include <fstream>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -53,66 +52,36 @@ Registry& GetRegistry() {
 
 ChPlanetPreset::~ChPlanetPreset() {}
 
-std::shared_ptr<ChFilterChain> ChPlanetPreset::CreateFilterChain() const {
+std::shared_ptr<ChFilterChain> ChPlanetPreset::CreateFilterChain(std::shared_ptr<const ChElevationSampler>) const {
     return chrono_types::make_shared<ChFilterChain>();
 }
 
-void ChPlanetPreset::AddDem(const ChDemEntry& entry) {
-    for (auto& dem : m_dems) {
-        if (dem.name == entry.name) {
-            dem = entry;
-            return;
-        }
-    }
-    m_dems.push_back(entry);
-}
-
-const ChDemEntry& ChPlanetPreset::GetDem(const std::string& name) const {
-    for (const auto& dem : m_dems) {
-        if (dem.name == name)
-            return dem;
-    }
-    throw std::invalid_argument("ChPlanetPreset: " + GetBody().GetName() + " has no elevation model named '" + name + "'");
-}
-
-ChGeoTiffSource ChPlanetPreset::GetDemSource(const std::string& name) const {
-    const ChDemEntry& dem = GetDem(name);
-    ChGeoTiffSource source;
-    source.path = m_data_dir.empty() || m_data_dir.back() == '/' ? m_data_dir + dem.file : m_data_dir + "/" + dem.file;
-    source.overlay = dem.overlay;
-    return source;
-}
-
-bool ChPlanetPreset::IsDemAvailable(const std::string& name) const {
-    return std::ifstream(GetDemSource(name).path).good();
-}
-
 std::shared_ptr<ChPlanetSurface> ChPlanetPreset::CreateSurface(int zoom) const {
+    return CreateSurface(std::shared_ptr<ChElevationSampler>(), zoom);
+}
+
+std::shared_ptr<ChPlanetSurface> ChPlanetPreset::CreateSurface(std::shared_ptr<ChElevationSampler> data, int zoom) const {
     auto surface = chrono_types::make_shared<ChPlanetSurface>(GetBody(), zoom);
+    surface->SetSampler(data);
     surface->SetFallback(CreateFallback());
-    surface->SetFilterChain(CreateFilterChain());
+    surface->SetFilterChain(CreateFilterChain(data));
     return surface;
 }
 
 std::shared_ptr<ChPlanetSurface> ChPlanetPreset::CreateSurface(const std::vector<std::string>& dems, int zoom) const {
     std::vector<ChGeoTiffSource> rasters;
-    for (const auto& name : dems) {
-        if (!IsDemAvailable(name))
-            throw std::runtime_error("ChPlanetPreset: elevation model '" + name + "' (" + GetDem(name).description + ") not found at " + GetDemSource(name).path);
-        rasters.push_back(GetDemSource(name));
-    }
+    for (const auto& name : dems)
+        rasters.push_back(m_dems.Fetch(name));
     return CreateSurface(rasters, zoom);
 }
 
 std::shared_ptr<ChPlanetSurface> ChPlanetPreset::CreateSurface(const std::vector<ChGeoTiffSource>& rasters, int zoom) const {
-    auto surface = CreateSurface(zoom);
-    if (!rasters.empty()) {
-        auto stack = chrono_types::make_shared<ChGeoTiffStack>(surface->GetBody());
-        for (const auto& raster : rasters)
-            stack->AddSource(raster);
-        surface->SetSampler(stack);
-    }
-    return surface;
+    if (rasters.empty())
+        return CreateSurface(zoom);
+    auto stack = chrono_types::make_shared<ChGeoTiffStack>(GetBody());
+    for (const auto& raster : rasters)
+        stack->AddSource(raster);
+    return CreateSurface(stack, zoom);
 }
 
 bool ChPlanetPreset::Register(const std::string& name, Factory create) {

@@ -26,6 +26,7 @@
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/procedural/ChReliefLayer.h"
 #include "chrono_planet/procedural/ChSizeFrequency.h"
+#include "chrono_planet/samplers/ChElevationSampler.h"
 
 namespace chrono {
 namespace planet {
@@ -35,11 +36,11 @@ namespace planet {
 
 /// One crater of the procedural field, deterministic from its grid cell.
 struct CH_PLANET_API ChCraterInstance {
-    double lonDeg = 0.0, latDeg = 0.0;  ///< center (degrees)
-    double diameterM = 0.0;             ///< nominal rim-to-rim diameter (m)
-    double depthM = 0.0;                ///< floor depth below the surrounding surface (m)
-    double rimM = 0.0;                  ///< rim height above the surrounding surface (m)
-    bool isComplex = false;             ///< past the simple-to-complex transition
+    double lon = 0, lat = 0;            ///< center (degrees)
+    double diameter = 0;                ///< nominal rim-to-rim diameter (m)
+    double depth = 0;                   ///< floor depth below the surrounding surface (m)
+    double rim_height = 0;              ///< rim height above the surrounding surface (m)
+    bool is_complex = false;            ///< past the simple-to-complex transition
     double freshness = 1.0;             ///< how far it keeps its depth and rim: 1 newly made, 0.15 worn down
 };
 
@@ -92,7 +93,11 @@ class CH_PLANET_API ChCraterLayer : public ChReliefLayer {
     };
 
     /// Construct the layer for a body. Throws std::invalid_argument on inconsistent parameters.
-    ChCraterLayer(const ChPlanetBody& body, const Params& params);
+    /// `data` is the elevation source the layer goes over: a crater large enough for the source to show at its center
+    /// (four samples of ChElevationSampler::GetResolution across) is left out, since the source has the ground's own
+    /// craters of that size; one under two samples across is whole, and between the two its depth and rim are in
+    /// part. Null, the default: every crater is laid down.
+    ChCraterLayer(const ChPlanetBody& body, const Params& params, std::shared_ptr<const ChElevationSampler> data = nullptr);
     ~ChCraterLayer();
 
     const Params& GetParams() const;

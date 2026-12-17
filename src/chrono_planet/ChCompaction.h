@@ -33,14 +33,13 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// How far (m) a deformation filter has lowered the ground at each vertex of a tile, as seen at a relief spacing
-/// (degrees), normally that of the tile's level.
-CH_PLANET_API std::vector<double> GetTileDepths(const ChTileMesh& tile, const ChDeformationFilter& filter, double spacing_deg);
+/// How far (m) a deformation filter has lowered the ground at each vertex of a tile, as seen at the tile's spacing.
+CH_PLANET_API std::vector<double> GetTileDepths(const ChTileMesh& tile, const ChDeformationFilter& filter);
 
 /// Give the faces of a mesh lowered past one or more depths (m, ascending) a material of their own: a face takes the
 /// index, counted from 1, of the deepest one it lies beyond, or 0. Faces are first split along each depth's contour, so
 /// the boundaries follow the outline of a rut rather than the mesh's grid. `depth` holds a value for each vertex, and
-/// each face must index vertices, normals and UVs alike. Returns false, leaving the mesh as it is, if no ground lies
+/// each face must index vertices, normals, UVs and any colors alike. Returns false, leaving the mesh as it is, if no ground lies
 /// past any of the depths.
 CH_PLANET_API bool MarkCompaction(ChTriangleMeshConnected& mesh, std::vector<double> depth, const std::vector<double>& min_depths);
 

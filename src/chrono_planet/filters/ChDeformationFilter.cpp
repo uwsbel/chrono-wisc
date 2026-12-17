@@ -75,12 +75,16 @@ double ChDeformationFilter::DeltaAt(double x, double y) const {
     return south * (1 - ty) + north * ty;
 }
 
-double ChDeformationFilter::HeightAt(double x, double y, double w, double height) const {
-    const double delta = w * DeltaAt(x, y);
-    const double moved = height + delta;
+double ChDeformationFilter::FlatteningBy(double delta, double w) const {
     if (!(m_flatten_depth > 0) || delta >= 0)
-        return moved;
-    const double c = w * m_flatten_strength * util::smoothstep01(std::min(1.0, -delta / m_flatten_depth));
+        return 0.0;
+    return w * m_flatten_strength * util::smoothstep01(std::min(1.0, -w * delta / m_flatten_depth));
+}
+
+double ChDeformationFilter::HeightAt(double x, double y, double w, double height) const {
+    const double delta = DeltaAt(x, y);
+    const double moved = height + w * delta;
+    const double c = FlatteningBy(delta, w);
     if (c <= 0)
         return moved;
     // The nodes' own heights, bilinear; a node without one stands in with the moved incoming height, so the
@@ -115,6 +119,15 @@ double ChDeformationFilter::GetDelta(double lon_deg, double lat_deg, double spac
     const ChVector3d p = m_site.ToLocal(lon_deg, lat_deg, 0.0);
     std::shared_lock<std::shared_mutex> lock(m_mutex);
     return m_deltas.empty() ? 0.0 : w * DeltaAt(p.x(), p.y());
+}
+
+double ChDeformationFilter::GetFlattening(double lon_deg, double lat_deg, double spacing_deg) const {
+    const double w = Weight(spacing_deg);
+    if (w <= 0)
+        return 0.0;
+    const ChVector3d p = m_site.ToLocal(lon_deg, lat_deg, 0.0);
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    return m_deltas.empty() ? 0.0 : FlatteningBy(DeltaAt(p.x(), p.y()), w);
 }
 
 void ChDeformationFilter::ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {

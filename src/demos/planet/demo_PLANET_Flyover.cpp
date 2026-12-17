@@ -19,10 +19,12 @@
 // at any moment depends only on the camera path and the run is repeatable.
 // Use --wireframe to watch the tile edges and vertex density change.
 //
-// Command line: GeoTIFF paths form the DEM stack; with none, the Moon DEM
-// resources shipped with Chrono (global low resolution plus the Apollo 17
-// landing site) are used. Flags: --wireframe, --hold (skip the descent and start
+// Command line: GeoTIFF paths form the DEM stack; with none, the Moon
+// preset's global low resolution and Apollo 17 models are used, downloaded the
+// first time. Flags: --wireframe, --hold (skip the descent and start
 // circling the site immediately).
+// A JSON terrain file in their place takes the demo to the site it describes:
+// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
 //
 // =============================================================================
 
@@ -50,9 +52,7 @@
 using namespace chrono;
 using namespace chrono::planet;
 
-// Landing site (Apollo 17 region) and the quadtree zoom the site elevation is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the site elevation is sampled at.
 const int zoom = 15;
 
 // Quadtree root tile size (deg) and ring half-width (tiles).
@@ -160,7 +160,8 @@ int main(int argc, char* argv[]) {
     auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
     if (!surface)
         return 1;
-    ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDemoSite(dems);
+    ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
 
     auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
 
@@ -168,6 +169,7 @@ int main(int argc, char* argv[]) {
     ChSystemNSC sys;
 
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
+    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
     vis_planet->SetWireframe(wireframe);
 
     FlightStats stats;
@@ -186,7 +188,8 @@ int main(int argc, char* argv[]) {
     vis->SetCameraVertical(CameraVerticalDir::Z);
     vis->SetCameraAngleDeg(50.0);
     vis->SetLightIntensity(1.0f);
-    vis->SetLightDirection(1.2, 0.3);
+    vis->SetAmbientLightFraction(0.03f);  // no sky, only what the ground throws back
+    vis->SetLightDirection(1.2, SunElevationAt(place, 0.3));
     vis->Initialize();
 
     // The flight is paced to real time.

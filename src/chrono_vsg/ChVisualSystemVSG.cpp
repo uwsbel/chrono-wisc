@@ -642,6 +642,10 @@ ChVector3d ChVisualSystemVSG::GetCameraTarget() const {
     return ChVector3d(p.x, p.y, p.z);
 }
 
+void ChVisualSystemVSG::SetCameraUp(const ChVector3d& up) {
+    m_lookAt->up = vsg::dvec3CH(up);
+}
+
 void ChVisualSystemVSG::SetCameraVertical(CameraVerticalDir upDir) {
     if (m_initialized) {
         cerr << "Function ChVisualSystemVSG::SetCameraVertical can only be called before initialization!" << endl;
@@ -659,17 +663,64 @@ void ChVisualSystemVSG::SetCameraVertical(CameraVerticalDir upDir) {
     }
 }
 
+void ChVisualSystemVSG::SetMultisampling(int samples) {
+    if (m_initialized) {
+        cerr << "Function ChVisualSystemVSG::SetMultisampling can only be called before initialization!" << endl;
+        return;
+    }
+    m_samples = samples;
+}
+
+void ChVisualSystemVSG::SetCameraAngleDeg(double angleDeg) {
+    m_camera_angle_deg = angleDeg;
+    if (!m_vsg_camera)
+        return;
+    if (auto perspective = m_vsg_camera->projectionMatrix.cast<vsg::Perspective>())
+        perspective->fieldOfViewY = angleDeg;
+}
+
+void ChVisualSystemVSG::SetCameraFarDistance(double distance) {
+    m_camera_far_distance = distance;
+    if (!m_vsg_camera)
+        return;
+    if (auto perspective = m_vsg_camera->projectionMatrix.cast<vsg::Perspective>())
+        perspective->farDistance = distance;
+}
+
+void ChVisualSystemVSG::CompileNode(vsg::ref_ptr<vsg::Node> node) {
+    const auto result = m_viewer->compileManager->compile(node);
+    if (!result) {
+        // Drawing it would crash
+        cerr << "Cannot compile a node for drawing: " << result.message << " (VkResult " << result.result << ")" << endl;
+        throw std::runtime_error("ChVisualSystemVSG: cannot compile a node for drawing");
+    }
+    if (result.requiresViewerUpdate(m_viewer))
+        vsg::updateViewer(*m_viewer, result);
+}
+
 void ChVisualSystemVSG::SetLightIntensity(float intensity) {
-    m_light_intensity = ChClamp(intensity, 0.0f, 1.0f);
+    m_light_intensity = std::max(intensity, 0.0f);
+}
+
+void ChVisualSystemVSG::SetAmbientLightFraction(float fraction) {
+    if (m_initialized) {
+        cerr << "Function ChVisualSystemVSG::SetAmbientLightFraction can only be called before initialization!" << endl;
+        return;
+    }
+    m_ambient_fraction = ChClamp(fraction, 0.0f, 1.0f);
 }
 
 void ChVisualSystemVSG::SetLightDirection(double azimuth, double elevation) {
-    if (m_initialized) {
-        cerr << "Function ChVisualSystemVSG::SetLightDirection can only be called before initialization!" << endl;
-        return;
-    }
     m_azimuth = ChClamp(azimuth, 0.0, CH_2PI);
     m_elevation = ChClamp(elevation, -CH_PI_2, CH_PI_2);
+    if (m_sun_light)
+        m_sun_light->direction = GetSunLightDirection();
+}
+
+vsg::dvec3 ChVisualSystemVSG::GetSunLightDirection() const {
+    const double se = std::sin(m_elevation), ce = std::cos(m_elevation);
+    const double sa = std::sin(m_azimuth), ca = std::cos(m_azimuth);
+    return m_yup ? vsg::dvec3(-ce * ca, -se, ce * sa) : vsg::dvec3(-ce * ca, -ce * sa, -se);
 }
 
 void ChVisualSystemVSG::Initialize() {
@@ -696,6 +747,8 @@ void ChVisualSystemVSG::Initialize() {
     windowTraits->swapchainPreferences.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
     windowTraits->depthImageUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     windowTraits->fullscreen = m_use_fullscreen;
+    // All counts up to the one asked for; the window takes the highest that the device supports
+    windowTraits->samples = static_cast<VkSampleCountFlags>(2 * m_samples - 1);
     windowTraits->screenNum = m_screen_num;
 
     m_label_font = vsg::read_cast<vsg::Font>(m_label_font_path, m_options);
@@ -705,9 +758,6 @@ void ChVisualSystemVSG::Initialize() {
     }
 
     m_scene = vsg::Group::create();
-
-    double radius = 50.0;
-    vsg::dbox bound;
 
     if (m_sky_mode == SkyMode::DOME) {
         vsg::Path fileName(m_skysphere_path);
@@ -724,43 +774,38 @@ void ChVisualSystemVSG::Initialize() {
     auto ambientLight = vsg::AmbientLight::create();
     ambientLight->name = "ambient";
     ambientLight->color.set(1.0f, 1.0f, 1.0f);
-    ambientLight->intensity = 0.1f * m_light_intensity;  // before sRGB
+    ambientLight->intensity = m_ambient_fraction * m_light_intensity;  // before sRGB
 
-    auto directionalLight = vsg::DirectionalLight::create();
-    directionalLight->name = "sun light";
-    directionalLight->color.set(1.0f, 1.0f, 1.0f);
-    directionalLight->intensity = vsg::linear_to_sRGB(m_light_intensity);
+    m_sun_light = vsg::DirectionalLight::create();
+    m_sun_light->name = "sun light";
+    m_sun_light->color.set(1.0f, 1.0f, 1.0f);
+    m_sun_light->intensity = m_light_intensity < 1 ? vsg::linear_to_sRGB(m_light_intensity) : m_light_intensity;
     if (m_use_shadows) {
         uint32_t numShadowsPerLight = 10;
         auto shadowSettings = vsg::HardShadows::create(numShadowsPerLight);
-        directionalLight->shadowSettings = shadowSettings;
-        directionalLight->intensity = 0.8f * m_light_intensity;  // try to avoid saturation due to additional lights
+        m_sun_light->shadowSettings = shadowSettings;
+        m_sun_light->intensity = 0.8f * m_light_intensity;  // try to avoid saturation due to additional lights
     }
 
-    double se = std::sin(m_elevation);
-    double ce = std::cos(m_elevation);
-    double sa = std::sin(m_azimuth);
-    double ca = std::cos(m_azimuth);
-    if (m_yup)
-        directionalLight->direction.set(-ce * ca, -se, +ce * sa);
-    else
-        directionalLight->direction.set(-ce * ca, -ce * sa, -se);
+    m_sun_light->direction = GetSunLightDirection();
 
     /* Head Light, moves with camera orientation
     auto absoluteTransform = vsg::AbsoluteTransform::create();
     absoluteTransform->addChild(ambientLight);
-    absoluteTransform->addChild(directionalLight);
+    absoluteTransform->addChild(m_sun_light);
     m_scene->addChild(absoluteTransform);
      */
     // Directional (Sun) Light, moves with object orientation
     m_scene->addChild(ambientLight);
-    m_scene->addChild(directionalLight);
+    m_scene->addChild(m_sun_light);
     if (m_use_shadows) {
         // helper light to improve quality of the dark side
         auto overheadLight = vsg::DirectionalLight::create();
         overheadLight->name = "head light";
         overheadLight->color.set(1.0f, 1.0f, 1.0f);
-        overheadLight->intensity = 0.2f * m_light_intensity;
+        overheadLight->intensity = 2 * m_ambient_fraction * m_light_intensity;
+        const double se = std::sin(m_elevation), ce = std::cos(m_elevation);
+        const double sa = std::sin(m_azimuth), ca = std::cos(m_azimuth);
         if (m_yup)
             overheadLight->direction.set(-ce * ca, -se, -ce * sa);
         else
@@ -840,9 +885,9 @@ void ChVisualSystemVSG::Initialize() {
     // set up the camera
     m_lookAt = vsg::LookAt::create(m_vsg_cameraEye, m_vsg_cameraTarget, m_camera_up_vector);
 
-    double nearFarRatio = 0.001;
+    const double near_distance = 0.05;
     auto perspective = vsg::Perspective::create(m_camera_angle_deg, static_cast<double>(m_window->extent2D().width) / static_cast<double>(m_window->extent2D().height),
-                                                nearFarRatio * radius, radius * 10.0);
+                                                near_distance, m_camera_far_distance);
 
     m_vsg_camera = vsg::Camera::create(perspective, m_lookAt, vsg::ViewportState::create(m_window->extent2D()));
 
@@ -851,6 +896,15 @@ void ChVisualSystemVSG::Initialize() {
     // switches off automatic directional light setting
 
     m_renderGraph = vsg::createRenderGraphForView(m_window, m_vsg_camera, m_scene, VK_SUBPASS_CONTENTS_INLINE, false);
+
+    // The shadow maps share out the distance drawn between them: without a limit they would coarsen as it grows
+    const double max_shadow_distance = 500.0;
+    for (auto& child : m_renderGraph->children) {
+        auto view = child.cast<vsg::View>();
+        if (view && view->viewDependentState)
+            view->viewDependentState->maxShadowDistance = max_shadow_distance;
+    }
+
     // extend for separate render and compute graphs
     m_renderCommandGraph = vsg::CommandGraph::create(m_window, m_renderGraph);
     m_computeCommandGraph = vsg::CommandGraph::create(m_window);
@@ -941,11 +995,6 @@ void ChVisualSystemVSG::Initialize() {
     // assign both compute and render command graphs to the viewer
     m_viewer->assignRecordAndSubmitTaskAndPresentation({m_computeCommandGraph, m_renderCommandGraph});
 
-    // Assign a CompileTraversal to the Builders that will compile for all the views assigned to the viewer.
-    // Must be done after Viewer.assignRecordAndSubmitTasksAndPresentations()
-    auto compileTraversal = vsg::CompileTraversal::create(*m_viewer);
-    m_shapeBuilder->assignCompileTraversal(compileTraversal);
-    m_vsgBuilder->assignCompileTraversal(compileTraversal);
     vsg::ref_ptr<vsg::ResourceHints> resourceHints;
     if (!resourceHints) {
         // To help reduce the number of vsg::DescriptorPool that need to be allocated we'll provide a minimum
@@ -956,6 +1005,18 @@ void ChVisualSystemVSG::Initialize() {
     }
 
     m_viewer->compile(resourceHints);
+
+    // VSG 1.1.15 sets GPU memory aside for the arrays of a node to compile, then takes other memory for them and never gives
+    // back the first. Without the first step a scene that nodes come and go in, as the tiles of terrain do, does not grow.
+    if (auto pools = m_window->getOrCreateDevice()->deviceMemoryBufferPools.ref_ptr())
+        pools->compileTraversalUseReserve = false;
+
+    // Assign a CompileTraversal to the Builders that will compile for all the views assigned to the viewer, for shapes
+    // added later. Must be done after Viewer::compile(), which creates the views the shadow maps are drawn from: a
+    // shape not compiled for those crashes when shadows are enabled.
+    auto compileTraversal = vsg::CompileTraversal::create(*m_viewer);
+    m_shapeBuilder->assignCompileTraversal(compileTraversal);
+    m_vsgBuilder->assignCompileTraversal(compileTraversal);
 
     // Create contact creation handler
     m_contact_creator = chrono_types::make_shared<CreateContactsVSG>(this);

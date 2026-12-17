@@ -41,8 +41,9 @@ namespace planet {
 /// coordinate system (see ChPlanetBody::SetGeographicSRS); a raster with no coordinate system is read
 /// as longitude/latitude on the body. Longitudes may run -180..180 or 0..360.
 /// A projected raster whose axes run along longitude and latitude over a sampling grid (an equirectangular one) is
-/// interpolated in two passes. Any other (polar stereographic, say) is transformed and interpolated sample by
-/// sample, to the same heights.
+/// interpolated in two passes. Any other is interpolated sample by sample, to the same heights: at little more cost for
+/// a projection centered on a pole (polar stereographic, say), and several times the cost for the rest, which are also
+/// transformed sample by sample.
 ///
 /// A stored value v becomes a height h above the body's reference sphere as
 ///   h = (v * band_scale + band_offset) * scale + offset   [- body radius, if values_are_radii]
@@ -65,6 +66,9 @@ struct CH_PLANET_API ChGeoTiffSource {
     double min_valid = -30000;          ///< heights below this (m) are treated as nodata
     double feather_m = 500;             ///< ground distance (m) over which the raster fades into what is under it at
                                         ///< its edges and holes. Between 4 and 255 of its pixels
+    double resolution_m = 0;            ///< spacing (m) of samples that would hold all the raster truly shows, which
+                                        ///< is more than a pixel where it was interpolated between sparse
+                                        ///< measurements. 0: its pixel size. See ChElevationSampler::GetResolution
 };
 
 /// An elevation raster held in memory, for data that does not come from a file GDAL opens: a height map computed or
@@ -121,6 +125,12 @@ class CH_PLANET_API ChGeoTiffStack : public ChElevationSampler {
     virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
 
     virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
+
+    /// That of the overlay on top, or of the finest base. Over an overlay's feather it goes over by degrees from that
+    /// of the ground under it.
+    virtual double GetResolution(double lon_deg, double lat_deg) const override;
+
+    virtual void GetResolutionGrid(const ChGeoGrid& grid, std::vector<double>& resolutions) const override;
 
   private:
     ChPlanetBody m_body;

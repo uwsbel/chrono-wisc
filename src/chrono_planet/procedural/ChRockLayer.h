@@ -28,6 +28,7 @@
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/procedural/ChRockField.h"
 #include "chrono_planet/procedural/ChReliefLayer.h"
+#include "chrono_planet/procedural/ChSizeFrequency.h"
 
 namespace chrono {
 namespace planet {
@@ -52,10 +53,14 @@ class CH_PLANET_API ChRockLayer : public ChReliefLayer, public ChRockField {
         double coverage = 0;  ///< k, the cumulative fractional area covered by rocks (e.g. 0.02)
         double qa = 1.79;     ///< Golombek-Rapp q(k) = qa + qb / k, per meter of diameter
         double qb = 0.152;    ///< Golombek-Rapp q(k) = qa + qb / k, per meter of diameter
+        /// How many rocks of each size lie on the ground, in place of `coverage`, which must then be 0. Each class has the
+        /// number the distribution gives for its range of diameters, as far as one rock to a cell of three diameters goes.
+        std::shared_ptr<const ChSizeFrequency> distribution;
         /// Class diameter bin edges (m), strictly increasing; one class per bin.
         std::vector<double> bin_edges_m = {0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0};
         /// Patchiness. k varies from coverage / coverage_spread to coverage * coverage_spread, in patches about
-        /// patch_size (m) wide. 1, the default, is the same k everywhere. k is held under 0.5.
+        /// patch_size (m) wide. 1, the default, is the same k everywhere. k is held under 0.5. With a distribution, its
+        /// numbers vary by that factor.
         double coverage_spread = 1;
         double patch_size = 200;
         /// The bed of regolith a rock sits in, which is the relief this layer adds: a mound `bed_rise` of the rock's
@@ -82,7 +87,8 @@ class CH_PLANET_API ChRockLayer : public ChReliefLayer, public ChRockField {
     double GetClassDiameter(int size_class) const;
     /// Largest radius (m) any rock can have.
     virtual double GetMaxRadius() const override;
-    /// The cumulative fractional area k at a point. The same everywhere unless coverage_spread is over 1.
+    /// The cumulative fractional area k at a point. The same everywhere unless coverage_spread is over 1, and 0 with a
+    /// distribution.
     double GetCoverage(double lon_deg, double lat_deg) const;
 
     /// Rocks with radius >= min_radius (m) whose centers lie in a longitude/latitude rectangle (degrees),

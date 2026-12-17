@@ -13,7 +13,7 @@
 // =============================================================================
 //
 // Earth as a preset planet: body constants, a rolling-country relief for
-// ground vehicles, and the catalog of shipped elevation models.
+// ground vehicles, and a catalog of elevation models.
 //
 // =============================================================================
 
@@ -40,8 +40,8 @@ namespace planet {
 /// place: its numbers were chosen to give hills a wheeled vehicle can drive (slopes of a few degrees RMS), not
 /// measured from terrain data.
 ///
-/// The catalog holds one elevation model, shipped in the Chrono data directory (see data/planet/earth/README.md);
-/// the terrain file mdrs.json there describes that site in full. For other places add your own with AddDem, or pass
+/// The catalog holds one elevation model, downloaded when first used (see data/planet/earth/README.md);
+/// the terrain file mdrs.json there describes that site in full. For other places add your own to it (GetDems), or pass
 /// rasters to CreateSurface (3DEP, SRTM, Copernicus or any raster GDAL opens; the body is a sphere of Earth's mean
 /// radius).
 class CH_PLANET_API ChEarth : public ChPlanetPreset {
@@ -50,7 +50,7 @@ class CH_PLANET_API ChEarth : public ChPlanetPreset {
     static constexpr double kGravity = 9.80665;   ///< standard gravity (m/s^2)
 
     /// USGS 3DEP, 1/3 arc-second (about 10 m), 11 km around the Mars Desert Research Station near Hanksville, Utah
-    /// (38.4064 N, 110.7919 W). Shipped.
+    /// (38.4064 N, 110.7919 W). 4 MB.
     static constexpr const char* DEM_MDRS = "mdrs";
 
     ChEarth();
@@ -59,7 +59,7 @@ class CH_PLANET_API ChEarth : public ChPlanetPreset {
     /// Gentle noise, so the ground is never perfectly level.
     virtual std::shared_ptr<ChElevationSampler> CreateFallback() const override;
     /// Swells, hills, fine roughness and stones, in that order, with the parameter sets below.
-    virtual std::shared_ptr<ChFilterChain> CreateFilterChain() const override;
+    virtual std::shared_ptr<ChFilterChain> CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const override;
 
     /// Broad swells: about 400 m over 300 km, 120 m over 30 km and 60 m over 8 km.
     static std::vector<ChBaseReliefLayer::Params> SwellParams();

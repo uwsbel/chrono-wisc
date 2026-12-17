@@ -50,14 +50,14 @@ std::vector<ChRockInstance> ChTerrainGenRocks::Query(double min_lon, double min_
             continue;
         ChRockInstance rock;
         rock.id = boulder.id;
-        rock.lonDeg = boulder.x;
-        rock.latDeg = boulder.y;
-        rock.radiusM = static_cast<float>(0.5 * boulder.diameter);
-        rock.yawRad = static_cast<float>(boulder.yaw);
-        rock.tiltRad = static_cast<float>(boulder.tilt);
-        rock.tiltAzRad = static_cast<float>(boulder.tiltAzimuth);
-        rock.buryFrac = static_cast<float>(boulder.burial);
-        rock.meshId = static_cast<std::uint16_t>((boulder.id * 0x9E3779B97F4A7C15ull) >> 48);
+        rock.lon = boulder.x;
+        rock.lat = boulder.y;
+        rock.radius = static_cast<float>(0.5 * boulder.diameter);
+        rock.yaw = static_cast<float>(boulder.yaw);
+        rock.tilt = static_cast<float>(boulder.tilt);
+        rock.tilt_azimuth = static_cast<float>(boulder.tiltAzimuth);
+        rock.bury_fraction = static_cast<float>(boulder.burial);
+        rock.shape_index = static_cast<std::uint16_t>((boulder.id * 0x9E3779B97F4A7C15ull) >> 48);
         out.push_back(rock);
     }
     return out;

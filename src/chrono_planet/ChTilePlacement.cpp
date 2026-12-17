@@ -56,6 +56,16 @@ ChVector3d ChTilePlacement::ToPlanet(const ChVector3d& p) const {
     return util::pointOnSphere(lon, lat, m_site.GetRadius() + m_site.GetOriginElevation() + p.z());
 }
 
+ChFrame<> ChTilePlacement::RollTo(const ChVector3d& p) const {
+    double lon, lat;
+    m_site.ToLonLat(p.x(), p.y(), lon, lat);
+    const util::EnuFrame enu = util::enuAt(lon, lat);
+    const ChVector3d touching = util::pointOnSphere(lon, lat, m_site.GetRadius() + m_site.GetOriginElevation());
+    // The axes there become the system's; the tiles are in those at the site origin
+    const ChMatrix33<> origin_axes(m_east, m_north, m_up), axes(enu.east, enu.north, enu.up);
+    return ChFrame<>(ChVector3d(p.x(), p.y(), 0) + axes.transpose() * (m_origin - touching), ChMatrix33<>(axes.transpose() * origin_axes));
+}
+
 std::shared_ptr<ChTriangleMeshConnected> ChTilePlacement::BuildMesh(const ChTileMesh& tile, double morph) const {
     auto mesh = chrono_types::make_shared<ChTriangleMeshConnected>();
     auto& vertices = mesh->GetCoordsVertices();
@@ -65,10 +75,9 @@ std::shared_ptr<ChTriangleMeshConnected> ChTilePlacement::BuildMesh(const ChTile
     normals.reserve(tile.vertices.size());
     uvs.reserve(tile.vertices.size());
 
-    const ChVector3d center(tile.centerX, tile.centerY, tile.centerZ);
     for (const ChTileVertex& vertex : tile.vertices) {
         const MorphedVertex v(vertex, morph);
-        const ChVector3d p = center + v.position;
+        const ChVector3d p = tile.center + v.position;
         const util::LonLat ll = util::lonLatOf(p.x(), p.y(), p.z());
         // In the east-north-up axes at the vertex, which are the site frame's everywhere on its flat map
         const ChVector3d normal = ChVector3d(v.slope_east, v.slope_north, 1.0).GetNormalized();
@@ -98,10 +107,10 @@ std::shared_ptr<ChTriangleMeshConnected> ChTilePlacement::BuildMesh(const ChTile
 
 // The triangles of such a tile would run across the whole map, through the site and at the far ground's height.
 bool ChTilePlacement::SpansSiteMap(const ChTileMesh& tile, const std::vector<ChVector3d>& vertices) const {
-    if (vertices.empty() || tile.uvSize[0] >= 0.5)
+    if (vertices.empty() || tile.width >= 180)
         return false;
     const auto x = std::minmax_element(vertices.begin(), vertices.end(), [](const ChVector3d& a, const ChVector3d& b) { return a.x() < b.x(); });
-    const double nearest_lat = std::min(std::abs(tile.uvMin[1] * 180.0 - 90.0), std::abs((tile.uvMin[1] + tile.uvSize[1]) * 180.0 - 90.0));
+    const double nearest_lat = std::min(std::abs(tile.south), std::abs(tile.south + tile.height));
     const double map_half_width = CH_PI * m_site.GetRadius() * std::cos(util::deg2rad(nearest_lat));
     return x.second->x() - x.first->x() > 0.5 * map_half_width;
 }
