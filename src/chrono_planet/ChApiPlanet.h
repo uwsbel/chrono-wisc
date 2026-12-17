@@ -31,21 +31,13 @@
 
 /**
     @defgroup planet_module PLANET module
-    @brief Planetary terrain for any body, from GeoTIFF elevation models and procedural relief
+    @brief Planetary terrain for any body, from elevation models and procedural relief
 
-    This module provides a headless planetary terrain core that is independent of any particular
-    body. A ChPlanetBody describes the body (radius, gravity, geographic coordinate system); a
-    ChPlanetSurface on it samples heights (usually from a ChGeoTiffStack of GDAL rasters, each serving
-    a range of levels of detail, or any chain of samplers), falls back where the data has holes, and
-    passes the result through a chain of filters: procedural relief layers (base swell, craters,
-    boulder beds, micro-roughness) and filters that scale, clamp or reshape, globally or by region.
-    Everything is a pure function of longitude, latitude and level of detail. ChPlanetQuadtree streams terrain tiles from the same
-    surface around a moving viewpoint. Chrono::Vehicle builds rigid and SCM terrains on the surface
-    (see vehicle::PlanetTerrain and vehicle::PlanetSCMTerrain).
-
-    Preset planets (ChPlanetPreset, for example ChMoon) live under chrono_planet/planets and use only the public
-    API: each gives a body, a filter chain and a catalog of elevation models by name. A terrain can also be read
-    from a JSON file (ChPlanetTerrainFile.h), in which presets, samplers and filters are named.
+    A ChPlanetSurface is the terrain of a ChPlanetBody: the heights of an elevation sampler (usually a ChGeoTiffStack of
+    rasters), changed by filters that add craters, rocks and roughness. ChMoon, ChMars and ChEarth make ready surfaces.
+    Everything depends only on longitude, latitude and sampling spacing, so physics and rendering, which evaluate the
+    terrain apart, ride one ground. ChPlanetQuadtree makes tiles of it for a moving viewpoint, and Chrono::Vehicle builds
+    rigid, SCM and CRM terrains on it (see vehicle::PlanetTerrain, vehicle::PlanetSCMTerrain and vehicle::PlanetCRMWindow).
 
     For additional information, see:
     - the [reference manual](@ref manual_planet)
