@@ -55,9 +55,6 @@ constexpr float smootherstep01(float t) {
     return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
 }
 
-// Grids with fewer samples than this are evaluated on the calling thread: spreading smaller ones costs more than it saves.
-constexpr size_t kParallelMinSamples = 256 * 256;
-
 // Longitude folded into [-180, 180).
 inline double wrapLongitude(double lonDeg) {
     double shifted = std::fmod(lonDeg + 180.0, 360.0);
@@ -149,22 +146,9 @@ inline int fastFloor(double x) {
     return i - (x < i ? 1 : 0);
 }
 
-// The weight in [0, 1] of an octave as its features become resolvable: 0 with fewer than zeroBelowSamples samples
-// across a feature, 1 from fullAtSamples (which must be the larger).
-inline double resolutionFade(double samplesAcrossFeature, double zeroBelowSamples, double fullAtSamples) {
-    if (samplesAcrossFeature < zeroBelowSamples) {
-        return 0.0;
-    }
-    return util::smoothstep01(std::min(1.0, (samplesAcrossFeature - zeroBelowSamples) / (fullAtSamples - zeroBelowSamples)));
-}
-
-// The fade of a crater or a rock bed: gone with fewer than 2 samples across it, in full from 4.
-constexpr double kFadeZeroSamples = 2.0, kFadeFullSamples = 4.0;
-
-// The share of a feature `sizeDeg` across that ground of the given resolution (ChElevationSampler::GetResolution) does
-// not show: what is left of it to add to that ground. 1 where the resolution is infinite.
-inline double shareMissing(double sizeDeg, double resolutionDeg) {
-    return 1.0 - resolutionFade(sizeDeg / resolutionDeg, kFadeZeroSamples, kFadeFullSamples);
+// How much of a feature shows, from 0 to 1, with so many samples across it: none with `none` or fewer, all from `all`.
+inline double resolutionFade(double samplesAcross, double none = 2.0, double all = 4.0) {
+    return util::smoothstep01(std::clamp((samplesAcross - none) / (all - none), 0.0, 1.0));
 }
 
 // C1 bump on |t| < 1, peak 1 at t = 0.

@@ -31,10 +31,6 @@ list(APPEND LIBS Chrono_vehicle)
 list(APPEND LIBS Chrono_vehicle_vsg)
 list(APPEND LIBS ChronoModels_robot)
 list(APPEND LIBS Chrono_vsg)
-# TerrainGen terrains in terrain files, where the adapters were built
-if(TARGET Chrono_planet_terraingen)
-    list(APPEND LIBS Chrono_planet_terraingen)
-endif()
 
 if(CH_ENABLE_MODULE_VEHICLE_MODELS)
     list(APPEND LIBS ChronoModels_vehicle)

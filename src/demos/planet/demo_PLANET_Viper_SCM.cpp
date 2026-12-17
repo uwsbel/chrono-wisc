@@ -25,13 +25,11 @@
 // forces and a periodic rut summary. Wheel sinkage and soil forces are written
 // to a CSV file at exit.
 //
-// Command line: GeoTIFF paths form the DEM stack shared by physics and
-// rendering; with none, the Moon preset's global low resolution and Apollo 17
-// models are used, downloaded the first time. Flags: --no-rocks skips the
-// boulder field, --bulldozing enables soil displacement at the rut borders,
-// --cpu-raycast forces SCM's CPU ray casting in a build with the SCM GPU backend.
-// A JSON terrain file in their place takes the demo to the site it describes:
-// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
+// Flags: --no-rocks skips the boulder field, --bulldozing enables soil
+// displacement at the rut borders, --cpu-raycast forces SCM's CPU ray casting in
+// a build with the SCM GPU backend. --site mons_mouton takes the demo to a mountain near the
+// Moon's south pole, in place of the Apollo 17 landing site. The elevation models
+// are downloaded the first time.
 //
 // =============================================================================
 
@@ -78,10 +76,6 @@ using namespace chrono::viper;
 
 // Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
-
-// Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 10;
 
 // Physics
 const double gravity = ChMoon::kGravity;
@@ -171,11 +165,10 @@ class PlanetStatsVSG : public vsg3d::ChGuiComponentVSG {
 int main(int argc, char* argv[]) {
     std::cout << "Copyright (c) 2026 projectchrono.org\nChrono version: " << CHRONO_VERSION << std::endl;
 
-    // Command line: flags, then GeoTIFF paths.
     bool use_rocks = true;
     bool bulldozing = false;
     bool cpu_raycast = false;
-    std::vector<ChGeoTiffSource> dems;
+    DemoSite place = GetDemoSite();
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--no-rocks"))
             use_rocks = false;
@@ -183,17 +176,13 @@ int main(int argc, char* argv[]) {
             cpu_raycast = true;
         else if (!std::strcmp(argv[i], "--bulldozing"))
             bulldozing = true;
-        else {
-            dems.push_back({argv[i]});
-        }
+        else if (!std::strcmp(argv[i], "--site") && i + 1 < argc)
+            place = GetDemoSite(argv[++i]);
     }
 
     // Surface, site frame and quadtree world
     // One surface for physics and rendering, so the wheels ride the drawn ground.
-    auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const DemoSite place = GetDemoSite(dems);
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
     ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
@@ -201,7 +190,7 @@ int main(int argc, char* argv[]) {
     // undeformed surface; the view adds the ruts it publishes, and the quadtree rebuilds the tiles they touch.
     auto deformation = chrono_types::make_shared<ChDeformationFilter>(site, scm_delta);
     auto drawn_surface = surface->CreateView(deformation);
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(drawn_surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(drawn_surface);
 
     // Output directory
     const std::string out_dir = GetChronoOutputPath() + "PLANET_Viper_SCM";
@@ -283,7 +272,7 @@ int main(int argc, char* argv[]) {
 
     // Visualization: undeformed quadtree tiles, SCM active boxes, rover and rocks
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
+    vis_planet->AddPainter(ChMoon::CreateColorPainter());
     // Ruts are a few centimeters deep: color them by depth, on the same scale as the SCM sinkage legend.
     vis_planet->SetDeformationColoring(deformation, 0.15);
     auto vis_scm = chrono_types::make_shared<ChScmVisualizationVSG>(&terrain);

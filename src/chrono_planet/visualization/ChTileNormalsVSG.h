@@ -12,7 +12,7 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// Normal maps of terrain tiles.
+// The normals of terrain tiles, as textures.
 //
 // =============================================================================
 
@@ -27,7 +27,6 @@
 
 #include <vsg/all.h>
 
-#include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/ChTilePlacement.h"
 #include "chrono_planet/lod/ChTileMesh.h"
@@ -39,35 +38,31 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// The normals of terrain tiles, as textures several times finer than their vertices. They shade the relief a mesh is
-/// too coarse to carry, so that craters and hills come into sight when they are a few pixels across, not tens.
+/// The normals of terrain tiles, as textures several times finer than their vertices. They shade the relief a mesh is too
+/// coarse to carry, so that craters and hills come into sight when they are a few pixels across, not tens.
 ///
-/// A map's first level is the tile's own; the levels below it are its parent's map. A tile drawn with its map held to
-/// the second level or below therefore looks as its parent does, and can take its place, or give it back, unseen.
-///
-/// Maps hold the surface without its dynamic filters (see ChPlanetSurface::GetStaticElevationGrid), so a tile rebuilt
-/// for a change keeps the map it has.
+/// A map's first level is the tile's own; the levels below it are its parent's map. A tile drawn with its map held to the
+/// second level or below therefore looks as its parent does, and can take its place, or give it back, unseen. Maps hold the
+/// surface without its dynamic filters, so a tile rebuilt for a change keeps the map it has.
 class CH_PLANET_API ChTileNormalsVSG {
   public:
     /// Texels along a side of a map, at every quadtree level.
     static constexpr int kSize = 128;
 
-    /// One tile's map, with its mipmaps. Rows run north, texels east. A texel holds the unit normal in the frame of the
-    /// tiles, each component c as (c + 1) / 2, and as its alpha the share of the Sun that is seen from there.
+    /// One tile's map, with its mipmaps. Rows run north, texels east. A texel holds the unit normal in the tiles' axes, each
+    /// component c as (c + 1) / 2, and as its alpha the share of the Sun that is seen from there.
     struct Map {
         vsg::ref_ptr<vsg::uintArray2D> texels;
         std::shared_ptr<const Map> parent;  ///< kept for the tiles split from the same one
     };
 
-    /// Maps of a surface for tiles placed as ChTilePlacement::Shape::SPHERE.
     ChTileNormalsVSG(std::shared_ptr<const ChPlanetSurface> surface, const ChTilePlacement& placement);
 
-    /// Set the planet-centered direction toward the Sun, for the shadows the terrain casts (see ChTileSunlight). Until
-    /// then there are none. It drops every map: those of the tiles drawn must be asked for again.
+    /// Set the planet-centered direction toward the Sun, for the shadows the terrain casts (see ChTileSunlight); without one
+    /// there are none. Drops every map.
     void SetSunDirection(const ChVector3d& to_sun);
 
-    /// The maps of tiles in the quadtree, in their order. Those not in use are built, each with those of the tiles above
-    /// it, on several threads.
+    /// The maps of tiles in the quadtree, in their order. Those not in use are built, with those of the tiles above them.
     std::vector<std::shared_ptr<const Map>> Get(const std::vector<const ChTileMesh*>& tiles);
 
   private:
@@ -86,7 +81,7 @@ class CH_PLANET_API ChTileNormalsVSG {
     std::shared_ptr<const ChPlanetSurface> m_surface;
     ChTilePlacement m_placement;
     ChTileSunlight m_sunlight;
-    std::optional<ChVector3d> m_to_sun;  ///< unit vector
+    std::optional<ChVector3d> m_to_sun;
     /// Maps in use, by level and south-west corner.
     std::map<std::tuple<int, double, double>, std::weak_ptr<const Map>> m_maps;
 };

@@ -105,8 +105,10 @@
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
-#include "chrono_planet/filters/ChFilterChain.h"
-#include "chrono_planet/lod/ChDistanceLod.h"
+#include "chrono_planet/procedural/ChCraterLayer.h"
+#include "chrono_planet/procedural/ChRockLayer.h"
+#include "chrono_planet/procedural/ChRoughnessLayer.h"
+#include "chrono_planet/lod/ChScreenSpaceLod.h"
 
 #include "chrono_vehicle/terrain/PlanetCRMWindow.h"
 
@@ -143,20 +145,15 @@ struct ViperCRMScenario {
 
 namespace viper_crm_sensor {
 
-// Landing site (Apollo 17 region), quadtree zoom of the physics surface, and where the rover starts in the site
+// Quadtree zoom of the physics surface, and where the rover starts in the site
 // frame (m) and its heading (deg from east), set from the scenario
-const double site_lon = 30.75;
-const double site_lat = 20.19;
 const int zoom = 15;
 double start_x, start_y, start_heading;
 
-// Rendered terrain: quadtree root tile (deg), ring half-width (tiles), range given to the sensors (m), and detail
-// next to the rover (see demo_PLANET_Viper_SCM_Sensor)
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 4;
+// Rendered terrain: range given to the sensors (m), and detail next to the rover (see demo_PLANET_Viper_SCM_Sensor)
 const double terrain_range = 1500.0;
 const int max_zoom = 19;
-const double split_distance = 2.0;
+const double max_pixels = 10;
 const double morph_time = 0.2;
 
 const double gravity = ChMoon::kGravity;
@@ -396,27 +393,22 @@ inline int RunViperCRMSensor(int argc, char* argv[], const ViperCRMScenario& sce
     }
 
     // Surface and site frame; the rendered terrain is a view of the surface with the ruts and berms on top
-    auto surface = CreateSiteSurface({}, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    // The Moon preset's relief, with gentler roughness at the finest scales: the Hapke BRDF already carries the
-    // regolith's roughness below a few centimeters (theta_p), and the preset's steep fine octaves, each casting its own
-    // shadow under the low Sun, would count it twice
-    {
-        const ChPlanetBody body = ChMoon().GetBody();
-        auto roughness = ChMoon::RoughnessParams();
-        roughness.fine_boost = fine_boost;
-        auto chain = chrono_types::make_shared<ChFilterChain>();
-        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(ChMoon::BaseReliefParams(), surface->GetSampler()));
-        chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, ChMoon::CraterParams(), surface->GetSampler()));
-        chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, ChMoon::RockParams()));
-        chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, roughness));
-        surface->SetFilterChain(chain);
-    }
-    ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    // The relief of ChMoon::CreateSurface, with gentler roughness at the finest scales: the Hapke BRDF already carries the
+    // regolith's roughness below a few centimeters (theta_p), and the steep fine octaves, each casting its own shadow
+    // under the low Sun, would count it twice
+    const DemoSite place = GetDetailedDemoSite();
+    const ChPlanetBody body = ChMoon::GetBody();
+    const auto dems = chrono_types::make_shared<ChGeoTiffStack>(body, place.dems);
+    auto roughness = ChMoon::RoughnessParams();
+    roughness.fine_boost = fine_boost;
+    auto surface = chrono_types::make_shared<ChPlanetSurface>(body, dems, zoom);
+    surface->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, ChMoon::CraterParams(), dems));
+    surface->AddFilter(chrono_types::make_shared<ChRockLayer>(body, ChMoon::RockParams()));
+    surface->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, roughness));
+    ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     auto ruts = chrono_types::make_shared<ChDeformationFilter>(site, rut_spacing);
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface->CreateView(ruts), view_range_tiles);
-    world->SetLodCriterion(chrono_types::make_shared<ChDistanceLod>(split_distance));
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface->CreateView(ruts));
+    world->SetLodCriterion(chrono_types::make_shared<ChScreenSpaceLod>(max_pixels));
     world->SetMaxZoom(max_zoom);
     auto height_at = [&](double x, double y) {
         double lon, lat;
@@ -500,8 +492,7 @@ inline int RunViperCRMSensor(int argc, char* argv[], const ViperCRMScenario& sce
     ChPlanetVisualMesh visual_terrain(&sys, world, site);
     visual_terrain.SetMaterial(CreateRegolithMaterial(hapke, regolith_albedo));
     // A wheel presses the regolith smooth: compacted ground has less of the roughness below the mesh that the Hapke
-    // BRDF models (macroscopic roughness 12 deg rather than 23.4), as its relief above it is pressed flat (the ruts'
-    // heights, ChDeformationFilter::SetFlattenDepth)
+    // BRDF models (macroscopic roughness 12 deg rather than 23.4), as the relief above it is pressed flat
     // Darker the deeper it is pressed, by steps from compaction_depth down to 2.5 cm, so ruts shade in from their edges
     // rather than switching color at an outline
     std::vector<ChPlanetVisualMesh::CompactionLevel> levels;

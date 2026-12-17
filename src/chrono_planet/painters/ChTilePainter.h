@@ -11,6 +11,10 @@
 // =============================================================================
 // Authors: bgwitt
 // =============================================================================
+//
+// Base class for what decides how the ground looks.
+//
+// =============================================================================
 
 #ifndef CH_TILE_PAINTER_H
 #define CH_TILE_PAINTER_H
@@ -38,11 +42,8 @@ struct CH_PLANET_API ChTileLook {
     std::vector<ChColor> colors;  ///< of each of the tile's vertices, multiplied with the material's. Empty: the material's alone
 };
 
-/// Base class for what decides how the ground looks. Painters are to a renderer what filters (ChSurfaceFilter) are to a
-/// surface: each tile starts with the terrain's material and goes through them in order, and each changes what it likes of
-/// what the ones before it made of the tile. The module has an image draped over the ground (ChImagePainter) and the depth
-/// of ruts in color (ChDeformationPainter). Derive from this class for one of your own, such as slopes or a map of
-/// hazards, and add it to a renderer (ChPlanetVisualizationVSG::AddPainter, ChPlanetVisualMesh::AddPainter):
+/// Base class for what decides how the ground looks. A tile starts with the terrain's material and goes through a
+/// renderer's painters in order; each changes what it likes of what the ones before it made of the tile:
 /// \code
 /// class SlopePainter : public ChTilePainter {
 ///     void Paint(const ChTileMesh& tile, ChTileLook& look) const override {
@@ -52,14 +53,12 @@ struct CH_PLANET_API ChTileLook {
 ///     }
 /// };
 /// \endcode
-///
-/// A tile is painted once, when it is built; one whose surface changes at run time is built, and painted, again.
 class CH_PLANET_API ChTilePainter {
   public:
     virtual ~ChTilePainter() {}
 
-    /// Change the look of a tile. Called from several threads at once. Tiles that look alike should share one material
-    /// object, since a renderer makes state for each (see ChMaterialVariants).
+    /// Change the look of a tile, each time it is built. Called from several threads at once. Share material objects
+    /// between tiles: a renderer makes state for each.
     virtual void Paint(const ChTileMesh& tile, ChTileLook& look) const = 0;
 };
 

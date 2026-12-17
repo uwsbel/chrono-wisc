@@ -12,8 +12,7 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// Deterministic planet surface: elevation samplers, a fallback where they have
-// no data, and a chain of filters, evaluated at any level of detail.
+// The terrain of a planet, as one height function at any level of detail.
 //
 // =============================================================================
 
@@ -21,17 +20,15 @@
 #define CH_PLANET_SURFACE_H
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
-#include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/ChGeoGrid.h"
-#include "chrono_planet/ChLevelOfDetail.h"
 #include "chrono_planet/ChPlanetBody.h"
 #include "chrono_planet/ChSiteFrame.h"
-#include "chrono_planet/samplers/ChElevationSampler.h"
 #include "chrono_planet/filters/ChSurfaceFilter.h"
-#include "chrono_planet/filters/ChFilterChain.h"
+#include "chrono_planet/samplers/ChElevationSampler.h"
 
 namespace chrono {
 namespace planet {
@@ -39,139 +36,91 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// The terrain of a planetary body, as one height function shared by physics and rendering.
-///
-/// Height at a point = the sampler's height (or the fallback's, where the sampler has no data),
-///                     passed through the filter chain, first filter to last.
-///
-/// Samplers (ChElevationSampler) produce heights: a stack of rasters (ChGeoTiffStack), a function, or your own.
-/// Filters (ChSurfaceFilter) transform them: procedural relief layers add craters, rocks and roughness;
-/// other filters scale, clamp or reshape, everywhere or within a region; your own filters plug in the
-/// same way. Presets provide ready-made chains (ChPlanetPreset::CreateFilterChain).
-///
-/// Everything is a pure function of longitude, latitude and level of detail, so a quadtree renderer
-/// (ChPlanetQuadtree) and a physics terrain (vehicle::PlanetTerrain, vehicle::PlanetSCMTerrain) built on
-/// the same surface agree exactly at the same zoom. Physics queries use a fixed zoom (SetZoom); at that zoom the surface
-/// resolves the same relief the renderer's mesh does, so wheels and pixels ride one surface.
-///
-/// Configure the surface (samplers, fallback, filters, zoom) before sharing it; queries are thread-safe,
-/// configuration is not.
-///
-/// A minimal setup for any body:
+/// The terrain of a planetary body, shared by physics and rendering: the heights of an elevation sampler, changed by
+/// filters in the order they were added. ChMoon, ChMars and ChEarth make ready surfaces; for another body:
 /// \code
-/// ChPlanetBody body("Mars", 3389500.0, 3.721);
-/// auto rasters = chrono_types::make_shared<ChGeoTiffStack>(body);
-/// rasters->AddSource({"mola_global.tif"});        // the ground itself
-/// rasters->AddSource({"hirise_site.tif", true});  // laid over it
-/// auto surface = chrono_types::make_shared<ChPlanetSurface>(body);
-/// surface->SetSampler(rasters);
+/// ChPlanetBody body("Ceres", 469700.0, 0.284);
+/// auto data = chrono_types::make_shared<ChGeoTiffStack>(body, std::vector<ChGeoTiffSource>{{"ceres_global.tif"}});
+/// auto surface = chrono_types::make_shared<ChPlanetSurface>(body, data);
+/// surface->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, params, data));
 /// \endcode
-/// A preset planet (ChPlanetPreset, for example ChMoon) builds a surface in one call, and a terrain file
-/// (ChPlanetTerrainFile) describes one without code.
+///
+/// Everything depends only on longitude, latitude and sampling spacing. A level of detail is a spacing: the one a
+/// ChPlanetQuadtree gives the mesh of a tile at that zoom, GetSampleSpacingAtZoom. Physics samples at the surface's own
+/// zoom, so wheels and pixels ride one ground.
+///
+/// Add the filters before sharing the surface: queries are thread-safe, AddFilter is not.
 class CH_PLANET_API ChPlanetSurface {
   public:
-    /// Construct a flat surface on the given body, sampled for physics at the given zoom.
-    explicit ChPlanetSurface(const ChPlanetBody& body, int zoom = 15);
-    ~ChPlanetSurface();
+    static constexpr double kRootTileSize = 15;   ///< side of a tile at zoom 0 (degrees); each zoom halves it
+    static constexpr int kMaxTileDivisions = 64;  ///< cells along the side of a tile, from zoom 5
 
-    ChPlanetSurface(const ChPlanetSurface&) = delete;
-    ChPlanetSurface& operator=(const ChPlanetSurface&) = delete;
+    /// A surface on a body with the heights of `data` (null: level ground), which physics samples at the given zoom.
+    explicit ChPlanetSurface(const ChPlanetBody& body, std::shared_ptr<ChElevationSampler> data = nullptr, int zoom = 15);
 
-    /// The body this surface lies on.
     const ChPlanetBody& GetBody() const { return m_body; }
-
-    // --- Configuration ---
-
-    /// Set the elevation sampler (null: none, the fallback applies everywhere). Relief layers already in the chain do
-    /// not learn of it: give them the sampler when you make them (ChCraterLayer), or they add what it shows already.
-    void SetSampler(std::shared_ptr<ChElevationSampler> sampler) { m_sampler = sampler; }
     std::shared_ptr<ChElevationSampler> GetSampler() const { return m_sampler; }
 
-    /// Set the sampler consulted where the main sampler has no data (null: height 0).
-    /// It should cover every point; where it has no data either, the height is 0.
-    void SetFallback(std::shared_ptr<ChElevationSampler> fallback) { m_fallback = fallback; }
-    std::shared_ptr<ChElevationSampler> GetFallback() const { return m_fallback; }
+    /// Set the height (m) of the ground where the sampler has no data (default: 0).
+    void SetNoDataElevation(double height) { m_no_data_elevation = height; }
 
-    /// The filter chain, applied to the sampled heights. Never null; modify it in place to add,
-    /// insert or remove filters.
-    const std::shared_ptr<ChFilterChain>& GetFilterChain() const { return m_filters; }
-    /// Replace the filter chain (null: an empty chain).
-    void SetFilterChain(std::shared_ptr<ChFilterChain> chain);
-    /// Append a filter to the chain.
-    void AddFilter(std::shared_ptr<ChSurfaceFilter> filter) { m_filters->AddFilter(std::move(filter)); }
+    /// Append a filter.
+    void AddFilter(std::shared_ptr<ChSurfaceFilter> filter) { m_filters.push_back(std::move(filter)); }
+    const std::vector<std::shared_ptr<ChSurfaceFilter>>& GetFilters() const { return m_filters; }
 
-    /// A view of this surface with extra filters after its own: it shares this surface's samplers,
-    /// fallback and level of detail, and its chain runs this surface's chain (live, so later edits
-    /// show through) followed by `extra`. Use it to draw what physics should not feel, typically a
-    /// ChDeformationFilter holding the ruts of a soil model that samples this surface as its
-    /// undisturbed ground.
-    std::shared_ptr<ChPlanetSurface> CreateView(std::shared_ptr<ChSurfaceFilter> extra) const;
-
-    /// First filter of the given type in the chain, searching nested chains, or null.
+    /// The first filter that is a T, or null.
     template <class T>
     std::shared_ptr<T> FindFilter() const {
-        return m_filters->Find<T>();
+        for (const auto& filter : m_filters)
+            if (auto found = std::dynamic_pointer_cast<T>(filter))
+                return found;
+        return nullptr;
     }
 
-    /// Set the zoom (quadtree level) that physics queries sample at. Default: 15.
-    void SetZoom(int zoom) { m_zoom = zoom; }
-    int GetZoom() const { return m_zoom; }
+    /// This surface as it is now, with one more filter: what to draw that physics should not feel, typically the ruts of
+    /// a soil model that samples this surface (ChDeformationFilter).
+    std::shared_ptr<ChPlanetSurface> CreateView(std::shared_ptr<ChSurfaceFilter> extra) const;
 
-    /// Relief filter spacing (degrees) of physics queries: the vertex spacing of the renderer's mesh at the
-    /// physics zoom.
+    /// Cells along the side of a tile at a zoom.
+    static int GetTileDivisions(int zoom);
+    /// Spacing (degrees) at a zoom: that of the vertices of a tile's mesh.
+    static double GetSampleSpacingAtZoom(int zoom);
+
+    /// The zoom that physics samples at, and its spacing (degrees).
+    int GetZoom() const { return m_zoom; }
     double GetSampleSpacing() const { return GetSampleSpacingAtZoom(m_zoom); }
 
-    /// Set the level-of-detail schedule: the root tile size, which fixes the relief spacing at each zoom.
-    /// Default: 15-degree root tiles. Must be set before a ChPlanetQuadtree is built on this surface.
-    void SetLevelOfDetail(const ChLevelOfDetail& lod) { m_lod = lod; }
-    const ChLevelOfDetail& GetLevelOfDetail() const { return m_lod; }
-
-    /// Relief spacing (degrees) at a zoom: the vertex spacing of a tile mesh at that zoom.
-    double GetSampleSpacingAtZoom(int zoom) const { return m_lod.GetVertexSpacing(zoom); }
-
-    // --- Queries ---
-
-    /// Surface height (m above the reference sphere) at a longitude and latitude (degrees), with relief filtered to
-    /// `spacing_deg`. Zero or negative, the default: the physics spacing, GetSampleSpacing. A renderer's mesh at a zoom
-    /// carries the heights of GetSampleSpacingAtZoom(zoom).
+    /// Height (m above the reference sphere) at a longitude and latitude (degrees), sampled at `spacing_deg` (0: that of
+    /// physics).
     double GetElevation(double lon_deg, double lat_deg, double spacing_deg = 0) const;
 
-    /// Heights over a grid, relief filtered to grid.spacing. The grid may cross the dateline.
-    void GetElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
+    /// Heights over a grid, which may cross the dateline. Large grids are evaluated in parallel.
+    void GetElevationGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
 
-    /// Grid evaluation in two stages, split at the first filter of the (flattened) chain that is, or is built on, a
-    /// ChDynamicFilter. The static stage runs the sampler, the fallback and every filter before
-    /// it; the dynamic stage runs the rest. Running both equals GetElevationGrid exactly, so a consumer can
-    /// cache the static stage and redo only the dynamic one when a dynamic filter changes.
-    void GetStaticElevationGrid(const ChGeoGrid& grid, std::vector<double>& out) const;
+    /// The same in two stages: everything before the first ChDynamicFilter, which a caller may cache, and the rest.
+    void GetStaticElevationGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
     void ApplyDynamicFilters(const ChGeoGrid& grid, std::vector<double>& heights) const;
 
-    /// A site frame on this body with its origin on the surface at the given point.
-    ChSiteFrame MakeSiteFrame(double lon_deg, double lat_deg) const;
-
-    /// What the surface's dynamic filters (ChDynamicFilter) changed after the version `since`: grows `region` to
-    /// include it, and returns the version of the latest change (0 if there was none). ChPlanetQuadtree polls this to
-    /// rebuild the tiles a change touched.
-    std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const;
-
-    /// The sampler's height alone at a point, sampled at `spacing_deg` (zero or negative: the finest it has), or NaN
-    /// (ChElevationSampler::kNoData) where it has none.
+    /// The sampler's own height at a point, or NaN where it has no data.
     double GetDataElevation(double lon_deg, double lat_deg, double spacing_deg = 0) const;
 
+    /// What dynamic filters changed after the version `since`: grows `region` to include it, and returns the version of
+    /// the latest change (0 if there was none).
+    std::uint64_t GetChanges(std::uint64_t since, ChGeoRegion& region) const;
+
+    /// A site frame with its origin on the surface at a point.
+    ChSiteFrame MakeSiteFrame(double lon_deg, double lat_deg) const;
+
   private:
-    double Fallback(double lon_deg, double lat_deg, double spacing_deg) const;
-    // Sample the data and fill missing heights from the fallback, before any filters.
-    void SampleElevationGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
-    // The flattened chain, split at its first dynamic filter.
-    void SplitFilters(std::vector<const ChSurfaceFilter*>& statics, std::vector<const ChSurfaceFilter*>& dynamics) const;
-    // Apply filters to a grid, per sample if the grid crosses the dateline.
-    void ApplyFilters(const std::vector<const ChSurfaceFilter*>& filters, const ChGeoGrid& grid, std::vector<double>& heights) const;
+    using Evaluation = std::function<void(const ChGeoGrid& block, std::vector<double>& heights)>;
+    void EvaluateInBlocks(const ChGeoGrid& grid, std::vector<double>& heights, const Evaluation& evaluate) const;
+    void SampleData(const ChGeoGrid& grid, std::vector<double>& heights) const;
+    size_t FindFirstDynamicFilter() const;
 
     ChPlanetBody m_body;
     std::shared_ptr<ChElevationSampler> m_sampler;
-    std::shared_ptr<ChElevationSampler> m_fallback;
-    std::shared_ptr<ChFilterChain> m_filters;
-    ChLevelOfDetail m_lod;
+    std::vector<std::shared_ptr<ChSurfaceFilter>> m_filters;
+    double m_no_data_elevation = 0;
     int m_zoom;
 };
 

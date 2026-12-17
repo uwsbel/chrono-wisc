@@ -19,12 +19,10 @@
 // streams the quadtree tiles around the chase camera, and an ImGui panel shows
 // where the rover is on the planet.
 //
-// Command line: GeoTIFF paths form the DEM stack shared by physics and
-// rendering; with none, the Moon preset's global low resolution and Apollo 17
-// models are used, downloaded the first time. Flags: --no-rocks skips the
-// boulder field, --wireframe draws the terrain tiles as wireframe.
-// A JSON terrain file in their place takes the demo to the site it describes:
-// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
+// Flags: --no-rocks skips the boulder field, --wireframe draws the terrain tiles
+// as wireframe. --site mons_mouton takes the demo to a mountain near the
+// Moon's south pole, in place of the Apollo 17 landing site. The elevation models
+// are downloaded the first time.
 //
 // =============================================================================
 
@@ -63,10 +61,6 @@ using namespace chrono::viper;
 
 // Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
-
-// Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 10;
 
 // Physics
 const double gravity = ChMoon::kGravity;
@@ -144,30 +138,25 @@ class PlanetStatsVSG : public vsg3d::ChGuiComponentVSG {
 int main(int argc, char* argv[]) {
     std::cout << "Copyright (c) 2026 projectchrono.org\nChrono version: " << CHRONO_VERSION << std::endl;
 
-    // Command line: flags, then GeoTIFF paths.
     bool use_rocks = true;
     bool wireframe = false;
-    std::vector<ChGeoTiffSource> dems;
+    DemoSite place = GetDemoSite();
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--no-rocks"))
             use_rocks = false;
         else if (!std::strcmp(argv[i], "--wireframe"))
             wireframe = true;
-        else {
-            dems.push_back({argv[i]});
-        }
+        else if (!std::strcmp(argv[i], "--site") && i + 1 < argc)
+            place = GetDemoSite(argv[++i]);
     }
 
     // Surface, site frame and quadtree world
     // One surface for physics and rendering, so the wheels ride the drawn ground.
-    auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const DemoSite place = GetDemoSite(dems);
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
     ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
 
     // Multibody system
     ChSystemNSC sys;
@@ -223,7 +212,7 @@ int main(int argc, char* argv[]) {
 
     // Visualization: quadtree tiles around the camera, plus the rover and rocks
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
+    vis_planet->AddPainter(ChMoon::CreateColorPainter());
     vis_planet->SetWireframe(wireframe);
 
     RoverStats stats;

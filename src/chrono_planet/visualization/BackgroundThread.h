@@ -12,7 +12,7 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// A thread that runs one task at a time.
+// A thread for tasks given to it one after the other.
 //
 // =============================================================================
 
@@ -20,39 +20,55 @@
 #define CH_PLANET_BACKGROUND_THREAD_H
 
 #include <condition_variable>
-#include <exception>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
+#include <queue>
 #include <thread>
+#include <type_traits>
 
 namespace chrono {
 namespace planet {
 
-/// A thread that stays, for tasks given to it one after the other. Its destructor waits for the one running.
+/// A thread that stays, so that OpenMP keeps its threads from one task to the next. Its destructor waits for the tasks
+/// given to it.
 class BackgroundThread {
   public:
-    BackgroundThread();
-    ~BackgroundThread();
-    BackgroundThread(const BackgroundThread&) = delete;
-    BackgroundThread& operator=(const BackgroundThread&) = delete;
+    BackgroundThread() : m_thread([this] { Run(); }) {}
+    ~BackgroundThread() {
+        Start([this] { m_stop = true; });
+        m_thread.join();
+    }
 
-    /// Run a task. There must be none running.
-    void Start(std::function<void()> task);
-
-    /// True while a task runs.
-    bool IsBusy() const;
-
-    /// Wait for the task started last, and throw what it threw.
-    void Finish();
+    /// Run a task after those before it. The future has what it returns, or throws what it throws.
+    template <class Task>
+    std::future<std::invoke_result_t<Task>> Start(Task task) {
+        auto packaged = std::make_shared<std::packaged_task<std::invoke_result_t<Task>()>>(std::move(task));
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_tasks.push([packaged] { (*packaged)(); });
+        }
+        m_added.notify_one();
+        return packaged->get_future();
+    }
 
   private:
-    void Run();
+    void Run() {
+        while (!m_stop) {
+            std::unique_lock<std::mutex> lock(m_mutex);
+            m_added.wait(lock, [this] { return !m_tasks.empty(); });
+            const auto task = std::move(m_tasks.front());
+            m_tasks.pop();
+            lock.unlock();
+            task();
+        }
+    }
 
-    mutable std::mutex m_mutex;
-    std::condition_variable m_changed;
-    std::function<void()> m_task;  ///< started and not finished, if any
-    std::exception_ptr m_error;    ///< what the last task threw, if anything
-    bool m_stop = false;
+    std::mutex m_mutex;
+    std::condition_variable m_added;
+    std::queue<std::function<void()>> m_tasks;
+    bool m_stop = false;   ///< the thread's own
     std::thread m_thread;  ///< last, so that it starts with the rest in place
 };
 

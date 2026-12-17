@@ -12,8 +12,7 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// Mars as a preset planet: body constants and calibrated craters, rocks and
-// roughness. It knows no elevation models.
+// Mars: procedural relief with Martian craters and rocks.
 //
 // =============================================================================
 
@@ -21,12 +20,12 @@
 #define CH_MARS_H
 
 #include <memory>
+#include <vector>
 
-#include "chrono_planet/ChApiPlanet.h"
-#include "chrono_planet/planets/ChPlanetPreset.h"
+#include "chrono_planet/ChPlanetSurface.h"
+#include "chrono_planet/dem/ChGeoTiffStack.h"
 #include "chrono_planet/procedural/ChCraterLayer.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
-#include "chrono_planet/procedural/ChRoughnessLayer.h"
 
 namespace chrono {
 namespace planet {
@@ -34,30 +33,23 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Mars: craters with Martian depth and rim laws, a patchy cover of rocks, and regolith roughness. Sources for the
-/// numbers are given with each parameter set in the source file.
-///
-/// The catalog of elevation models is empty: add your own to it (GetDems), or pass rasters to
-/// CreateSurface (MOLA, HRSC, CTX or HiRISE terrain models, or any raster GDAL opens).
-class CH_PLANET_API ChMars : public ChPlanetPreset {
+/// Mars. The module has no elevation models of it: pass your own (MOLA, HRSC, CTX, HiRISE, ...). The source file says
+/// where the numbers of each parameter set are from.
+class CH_PLANET_API ChMars {
   public:
-    static constexpr double kRadius = 3389500.0;  ///< mean radius (m), the IAU reference sphere of MOLA products
+    static constexpr double kRadius = 3389500.0;  ///< mean radius (m), the reference sphere of MOLA products
     static constexpr double kGravity = 3.721;     ///< surface gravity (m/s^2)
 
-    ChMars();
+    static ChPlanetBody GetBody() { return ChPlanetBody("Mars", kRadius, kGravity); }
 
-    virtual ChPlanetBody GetBody() const override;
-    /// Gentle noise, so the ground is never perfectly level.
-    virtual std::shared_ptr<ChElevationSampler> CreateFallback() const override;
-    /// The crater, rock and roughness layers, in that order, with the parameter sets below.
-    virtual std::shared_ptr<ChFilterChain> CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const override;
+    /// The surface of Mars on elevation models, with craters too small for them to show, rocks and regolith (that of
+    /// ChMoon::RoughnessParams).
+    static std::shared_ptr<ChPlanetSurface> CreateSurface(const std::vector<ChGeoTiffSource>& dems = {}, int zoom = 15);
 
     /// Craters from 80 km down to 10 m, simple under 7 km and complex over it.
     static ChCraterLayer::Params CraterParams();
     /// Rocks over 8% of the ground on average, in patches from about 3% to 24%.
     static ChRockLayer::Params RockParams();
-    /// Regolith roughness, 4 m down to 3 cm wavelengths.
-    static ChRoughnessLayer::Params RoughnessParams();
 };
 
 /// @} planet_module

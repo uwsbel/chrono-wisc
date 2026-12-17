@@ -52,15 +52,8 @@
 #include "chrono_vsg/ChGuiComponentVSG.h"
 #include "chrono_vsg/ChVisualSystemVSG.h"
 
-#include "PlanetDemoSetup.h"
-
 using namespace chrono;
 using namespace chrono::planet;
-
-// Quadtree zoom of the surface, root tile size (deg), and ring half-width (tiles): the whole Moon.
-const int zoom = 15;
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 12;
 
 // Frame time, and how long the flight stops at a photograph (s).
 const double frame_time = 1.0 / 60.0;
@@ -240,26 +233,19 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    const ChMoon moon;
-    const char* global = moon.GetDems().IsAvailable(ChMoon::DEM_GLOBAL) ? ChMoon::DEM_GLOBAL : ChMoon::DEM_GLOBAL_MEDIUM_RES;
-    std::cout << "DEM: " << moon.GetDems().GetEntry(global).description << std::endl;
-    std::shared_ptr<ChPlanetSurface> surface;
-    try {
-        surface = moon.CreateSurface(std::vector<std::string>{global, ChMoon::DEM_SOUTH_POLE}, zoom);
-    } catch (const std::exception& e) {
-        std::cerr << e.what() << std::endl;
-        return 1;
-    }
-    surface->SetLevelOfDetail(ChLevelOfDetail(root_tile_deg));
+    ChGeoTiffSource global = ChMoon::GlobalDem(64);  // 531 MB: used if there, not downloaded
+    if (!global.IsAvailable())
+        global = ChMoon::GlobalDem(16);
+    auto surface = ChMoon::CreateSurface({global, ChMoon::SouthPoleDem()});
 
     // The visual system's frame lies on the equator under the middle of the flight.
     const ChPlanetBody body = surface->GetBody();
     const ChSiteFrame site(body, -160.0, 0.0, 0.0);
 
     // The shadows are those of the Sun at the second photograph. It moves by half a degree over the flight.
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-    vis_planet->SetGroundImage(moon.GetGroundImage());
+    vis_planet->AddPainter(ChMoon::CreateColorPainter());
     vis_planet->SetSunDirection(path.GetSun(photographs[1].time));
     vis_planet->SetShowGui(false);
 

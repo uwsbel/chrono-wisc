@@ -13,6 +13,7 @@
 #include "chrono/core/ChVector3.h"
 #include "chrono/utils/ChConstants.h"
 
+#include "chrono_planet/ChGeoGrid.h"
 #include "chrono_planet/core/PlanetMath.h"
 
 namespace chrono {
@@ -38,12 +39,6 @@ class SphereLattice {
     // A lattice whose cells are `cellAngle` (radians) across at the middle of a face, or a little more: a face
     // holds a whole number of them. Elsewhere they are narrower, down to 0.707 of that.
     explicit SphereLattice(double cellAngle) : m_n(static_cast<int>(std::clamp(std::floor(CH_PI_2 / cellAngle), 1.0, 6.0e7))) {}
-
-    // Cells along a side of a face.
-    int cellsPerSide() const { return m_n; }
-
-    // Width (radians) of a cell at the middle of a face.
-    double cellAngle() const { return CH_PI_2 / m_n; }
 
     // One number for a cell's face and column, for hashing with its row: columns stay under 2^26.
     static int column(int f, int i) { return i + (f << 26); }
@@ -113,19 +108,31 @@ inline void lonLatOfDirection(const ChVector3d& d, double& lonDeg, double& latDe
     latDeg = util::rad2deg(std::asin(std::clamp(d.z(), -1.0, 1.0)));
 }
 
-// A cap that holds a grid of samples: the unit vector of its middle and its radius (radians), from the grid's corners
-// and the middles of its sides.
-inline void capOfBox(double lon0, double lat0, double lon1, double lat1, ChVector3d& center, double& radius) {
+// `lonDeg`, whole turns away if need be, as near to another longitude as it comes.
+inline double nearestTurn(double lonDeg, double toLonDeg) {
+    return lonDeg + 360.0 * std::round((toLonDeg - lonDeg) / 360.0);
+}
+
+// A cap that holds a box of longitudes and latitudes: the unit vector of its middle, its radius (radians) and the
+// longitude of the middle.
+struct Cap {
+    ChVector3d center;
+    double radius, lon;
+};
+inline Cap capOfBox(double lon0, double lat0, double lon1, double lat1) {
     auto dir = [](double lonDeg, double latDeg) { return util::dirFromLonLat(lonDeg, std::clamp(latDeg, -90.0, 90.0)); };
     const double lonM = 0.5 * (lon0 + lon1), latM = 0.5 * (lat0 + lat1);
-    center = dir(lonM, latM);
-    // By the chord to each point, which keeps its precision for a box a hair across where a dot product would not
+    const ChVector3d center = dir(lonM, latM);
+    // By the chord to its corners and the middles of its sides, which keeps its precision for a box a hair across
     double farthest = 0.0;
     for (double lon : {lon0, lonM, lon1})
         for (double lat : {lat0, latM, lat1})
             farthest = std::max(farthest, (center - dir(lon, lat)).Length());
-    // A box in longitude and latitude bulges past the chords between these nine points: a tenth more covers it
-    radius = std::min(CH_PI, 1.1 * 2.0 * std::asin(std::min(1.0, 0.5 * farthest)) + 1e-15);
+    // The box bulges past the chords between these nine points: a tenth more covers it
+    return {center, std::min(CH_PI, 1.1 * 2.0 * std::asin(std::min(1.0, 0.5 * farthest)) + 1e-15), lonM};
+}
+inline Cap capOfGrid(const ChGeoGrid& grid) {
+    return capOfBox(grid.lon0, grid.lat0, grid.GetLon(grid.nx - 1), grid.GetLat(grid.ny - 1));
 }
 
 }  // namespace field

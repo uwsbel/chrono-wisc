@@ -12,8 +12,7 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// Earth as a preset planet: body constants, a rolling-country relief for
-// ground vehicles, and a catalog of elevation models.
+// Earth, as open rolling country.
 //
 // =============================================================================
 
@@ -23,11 +22,9 @@
 #include <memory>
 #include <vector>
 
-#include "chrono_planet/ChApiPlanet.h"
-#include "chrono_planet/planets/ChPlanetPreset.h"
-#include "chrono_planet/procedural/ChBaseReliefLayer.h"
-#include "chrono_planet/procedural/ChRockLayer.h"
-#include "chrono_planet/procedural/ChRoughnessLayer.h"
+#include "chrono_planet/ChPlanetSurface.h"
+#include "chrono_planet/dem/ChGeoTiffStack.h"
+#include "chrono_planet/painters/ChImagePainter.h"
 
 namespace chrono {
 namespace planet {
@@ -35,40 +32,24 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Earth, as open rolling country: broad swells, hills from a kilometer down to a few meters, a little fine
-/// roughness and a scatter of stones. There are no craters. The relief is procedural and stands for no particular
-/// place: its numbers were chosen to give hills a wheeled vehicle can drive (slopes of a few degrees RMS), not
-/// measured from terrain data.
-///
-/// The catalog holds one elevation model, downloaded when first used (see data/planet/earth/README.md);
-/// the terrain file mdrs.json there describes that site in full. For other places add your own to it (GetDems), or pass
-/// rasters to CreateSurface (3DEP, SRTM, Copernicus or any raster GDAL opens; the body is a sphere of Earth's mean
-/// radius).
-class CH_PLANET_API ChEarth : public ChPlanetPreset {
+/// Earth, as open rolling country: hills a wheeled vehicle can drive, rough ground and a scatter of stones. The relief is
+/// procedural and stands for no particular place; its numbers were chosen for such slopes, not measured.
+class CH_PLANET_API ChEarth {
   public:
     static constexpr double kRadius = 6371008.8;  ///< mean radius (m)
     static constexpr double kGravity = 9.80665;   ///< standard gravity (m/s^2)
 
-    /// USGS 3DEP, 1/3 arc-second (about 10 m), 11 km around the Mars Desert Research Station near Hanksville, Utah
-    /// (38.4064 N, 110.7919 W). 4 MB.
-    static constexpr const char* DEM_MDRS = "mdrs";
+    static ChPlanetBody GetBody() { return ChPlanetBody("Earth", kRadius, kGravity); }
 
-    ChEarth();
+    /// Without elevation models, hills from 33 km to 8 m long. On models (3DEP, SRTM, Copernicus, ...), which are taken to
+    /// show the ground down to some 16 m, only what is finer.
+    static std::shared_ptr<ChPlanetSurface> CreateSurface(const std::vector<ChGeoTiffSource>& dems = {}, int zoom = 15);
 
-    virtual ChPlanetBody GetBody() const override;
-    /// Gentle noise, so the ground is never perfectly level.
-    virtual std::shared_ptr<ChElevationSampler> CreateFallback() const override;
-    /// Swells, hills, fine roughness and stones, in that order, with the parameter sets below.
-    virtual std::shared_ptr<ChFilterChain> CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const override;
-
-    /// Broad swells: about 400 m over 300 km, 120 m over 30 km and 60 m over 8 km.
-    static std::vector<ChBaseReliefLayer::Params> SwellParams();
-    /// Hills from 1 km down to 8 m wavelengths, gentler toward the fine end.
-    static ChRoughnessLayer::Params HillParams();
-    /// Ground roughness, 4 m down to 12 cm wavelengths.
-    static ChRoughnessLayer::Params RoughnessParams();
-    /// A scatter of stones from 12 cm to 1 m, over one percent of the ground. Nearly all are under 30 cm.
-    static ChRockLayer::Params RockParams();
+    /// USGS 3DEP (about 10 m per pixel), 11 km around the Mars Desert Research Station near Hanksville, Utah (38.4064 N,
+    /// 110.7919 W). Downloaded when first used (4 MB), see data/planet/earth/README.md.
+    static ChGeoTiffSource MdrsDem();
+    /// An aerial image of the same ground, about 3 m per pixel.
+    static std::shared_ptr<ChImagePainter> CreateMdrsPainter();
 };
 
 /// @} planet_module

@@ -19,12 +19,10 @@
 // at any moment depends only on the camera path and the run is repeatable.
 // Use --wireframe to watch the tile edges and vertex density change.
 //
-// Command line: GeoTIFF paths form the DEM stack; with none, the Moon
-// preset's global low resolution and Apollo 17 models are used, downloaded the
-// first time. Flags: --wireframe, --hold (skip the descent and start
-// circling the site immediately).
-// A JSON terrain file in their place takes the demo to the site it describes:
-// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
+// Flags: --wireframe, --hold (skip the descent and start circling the site
+// immediately). --site mons_mouton takes the demo to a mountain near the
+// Moon's south pole, in place of the Apollo 17 landing site. The elevation models
+// are downloaded the first time.
 //
 // =============================================================================
 
@@ -55,10 +53,6 @@ using namespace chrono::planet;
 // Quadtree zoom the site elevation is sampled at.
 const int zoom = 15;
 
-// Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 10;
-
 // Flight plan, in site meters. Descent from start to hover, then a circle about the site.
 const ChVector3d start_pos(-2500, -6000, 3500);
 const ChVector3d hover_pos(0, -80, 30);
@@ -76,7 +70,7 @@ const double frame_time = 1.0 / 60.0;
 struct FlightStats {
     double lon = 0, lat = 0, altitude = 0, ground = 0;
     double distance_to_site = 0;
-    int tiles = 0, roots = 0;
+    int tiles = 0;
     const char* phase = "";
 };
 
@@ -97,7 +91,6 @@ class FlightStatsVSG : public vsg3d::ChGuiComponentVSG {
             ImGui::EndTable();
         }
         if (ImGui::BeginTable("Quadtree", 2, ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingFixedFit)) {
-            Row("Root tiles", "%d", m_stats.roots);
             Row("Leaf meshes in scene", "%d", m_stats.tiles);
             ImGui::EndTable();
         }
@@ -144,32 +137,26 @@ int main(int argc, char* argv[]) {
 
     bool wireframe = false;
     bool hold = false;
-    std::vector<ChGeoTiffSource> dems;
+    DemoSite place = GetDemoSite();
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--wireframe"))
             wireframe = true;
         else if (!std::strcmp(argv[i], "--hold"))
             hold = true;
-        else {
-            dems.push_back({argv[i]});
-        }
+        else if (!std::strcmp(argv[i], "--site") && i + 1 < argc)
+            place = GetDemoSite(argv[++i]);
     }
 
-    // The surface only supplies the site elevation and the ground height under the camera.
-    // One surface for physics and rendering, so the wheels ride the drawn ground.
-    auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const DemoSite place = GetDemoSite(dems);
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
     ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
 
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
 
     // An empty system, only to carry the simulation clock the LOD is stepped on.
     ChSystemNSC sys;
 
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
+    vis_planet->AddPainter(ChMoon::CreateColorPainter());
     vis_planet->SetWireframe(wireframe);
 
     FlightStats stats;
@@ -215,13 +202,11 @@ int main(int argc, char* argv[]) {
             stats.ground = surface->GetElevation(stats.lon, stats.lat);
             stats.distance_to_site = ChVector2d(cam.x(), cam.y()).Length();
             stats.tiles = static_cast<int>(vis_planet->GetNumTiles());
-            stats.roots = world->GetNumRootTiles();
             stats.phase = phase;
         }
         if (++frame % 300 == 0)
             std::cout << "t = " << t << " s (" << phase << "), height above ground "
-                      << stats.altitude - stats.ground << " m, root tiles " << stats.roots
-                      << ", leaf meshes " << stats.tiles << std::endl;
+                      << stats.altitude - stats.ground << " m, leaf meshes " << stats.tiles << std::endl;
     }
 
     return 0;

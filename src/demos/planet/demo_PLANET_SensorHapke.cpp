@@ -46,14 +46,10 @@ using namespace chrono;
 using namespace chrono::planet;
 using namespace chrono::sensor;
 
-// Landing site (Apollo 17 region) and the zoom the surface is sampled at.
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom the surface is sampled at.
 const int zoom = 15;
 
-// Quadtree root tile size (deg), ring half-width (tiles), and the range of terrain given to the sensors (m).
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 4;
+// Range of terrain given to the sensors (m).
 const double terrain_range = 3000.0;
 
 // Sun elevation and azimuth (rad). A low Sun, as at the Apollo 17 landing.
@@ -109,10 +105,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    auto surface = CreateDemoSurface({}, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDemoSite();
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
+    const ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     auto ground_height = [&](double x, double y) {
         double lon, lat;
         site.ToLonLat(x, y, lon, lat);
@@ -122,7 +117,7 @@ int main(int argc, char* argv[]) {
     ChSystemNSC sys;
 
     // The terrain the sensors see, with its own quadtree driven from the body's position.
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
     ChPlanetVisualMesh terrain(&sys, world, site);
     terrain.SetMaterial(CreateRegolithMaterial(hapke));
     terrain.SetMaxDistance(terrain_range);

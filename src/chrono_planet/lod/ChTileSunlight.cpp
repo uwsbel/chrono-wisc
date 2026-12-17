@@ -42,43 +42,34 @@ constexpr int kAroundSamples = 65;
 constexpr int kFarCells = 16, kFarDistanceCells = 4;
 
 // Heights over a rectangle of longitude and latitude. Longitudes are counted from its middle.
-class Heights {
-  public:
-    Heights(const ChGeoGrid& grid, std::vector<double> values) : m_grid(grid), m_values(std::move(values)) {
-        m_highest = *std::max_element(m_values.begin(), m_values.end());
-    }
-
-    double GetHighest() const { return m_highest; }
+struct Heights {
+    ChGeoGrid grid;
+    std::vector<double> values;
 
     // Interpolate the height at a point, unless it is outside.
     bool Get(const util::LonLat& point, double& height) const {
-        const double column = 0.5 * (m_grid.n - 1) + point.lon / m_grid.step_lon, row = (point.lat - m_grid.lat0) / m_grid.step_lat;
-        if (!(column >= 0 && row >= 0 && column <= m_grid.n - 1 && row <= m_grid.n - 1))
+        const double column = 0.5 * (grid.nx - 1) + point.lon / grid.step_lon, row = (point.lat - grid.lat0) / grid.step_lat;
+        if (!(column >= 0 && row >= 0 && column <= grid.nx - 1 && row <= grid.ny - 1))
             return false;
-        const int i = std::min(static_cast<int>(column), m_grid.n - 2), j = std::min(static_cast<int>(row), m_grid.n - 2);
-        const double* corner = &m_values[static_cast<std::size_t>(j) * m_grid.n + i];
-        const double south = util::lerp(corner[0], corner[1], column - i), north = util::lerp(corner[m_grid.n], corner[m_grid.n + 1], column - i);
+        const int i = std::min(static_cast<int>(column), grid.nx - 2), j = std::min(static_cast<int>(row), grid.ny - 2);
+        const double* corner = &values[static_cast<std::size_t>(j) * grid.nx + i];
+        const double south = util::lerp(corner[0], corner[1], column - i), north = util::lerp(corner[grid.nx], corner[grid.nx + 1], column - i);
         height = util::lerp(south, north, row - j);
         return true;
     }
-
-  private:
-    ChGeoGrid m_grid;
-    std::vector<double> m_values;
-    double m_highest;
 };
 
 // A grid about the center of another that reaches `scale` times as far north and south, and at least as far on the ground
 // to the east and west: all the way round if it reaches a pole.
 ChGeoGrid GridAround(const ChGeoGrid& grid, double scale) {
-    const double half = 0.5 * (grid.n - 1);
-    const double lon = grid.lon0 + half * grid.step_lon, lat = grid.lat0 + half * grid.step_lat;
-    const double half_height = scale * half * grid.step_lat;
+    const double half_columns = 0.5 * (grid.nx - 1), half_rows = 0.5 * (grid.ny - 1);
+    const double lon = grid.lon0 + half_columns * grid.step_lon, lat = grid.lat0 + half_rows * grid.step_lat;
+    const double half_height = scale * half_rows * grid.step_lat;
     const double south = std::max(lat - half_height, -90.0), north = std::min(lat + half_height, 90.0);
     const double cos_lat = util::cosLatClamped(std::max(std::abs(south), std::abs(north)));
-    const double half_width = std::min(std::max(scale * half * grid.step_lon, half_height / cos_lat), 180.0);
+    const double half_width = std::min(std::max(scale * half_columns * grid.step_lon, half_height / cos_lat), 180.0);
     const double step_lon = 2.0 * half_width / (kAroundSamples - 1), step_lat = (north - south) / (kAroundSamples - 1);
-    return {lon - half_width, south, step_lon, step_lat, kAroundSamples, step_lat};
+    return {lon - half_width, south, step_lon, step_lat, kAroundSamples, kAroundSamples, step_lat};
 }
 
 // The distance along a line that rises from the ground at an angle of the given sine, at which it is `height` above a
@@ -108,9 +99,9 @@ class Surroundings {
     // `step` is the spacing of the tile's samples (m).
     Surroundings(const ChVector3d& sun, double radius, double step) : m_sun(sun), m_radius(radius), m_step(step) {}
 
-    void Add(Heights heights) {
-        m_highest = std::max(m_highest, heights.GetHighest());
-        m_levels.push_back(std::move(heights));
+    void Add(const ChGeoGrid& grid, std::vector<double> heights) {
+        m_highest = std::max(m_highest, *std::max_element(heights.begin(), heights.end()));
+        m_levels.push_back({grid, std::move(heights)});
     }
 
     // Follow a line from one distance to another, or to the end of the terrain. `above_all`, given a step, tells whether
@@ -193,11 +184,11 @@ class Surroundings {
 
 std::vector<float> ChTileSunlight::GetShares(const ChGeoGrid& grid, const std::vector<double>& heights, const ChVector3d& to_sun) const {
     const double radius = m_surface->GetBody().GetRadius();
-    const int size = grid.n - 2;
+    const int size = grid.nx - 2;
     std::vector<float> shares(static_cast<std::size_t>(size) * size, 0.0f);
 
     // Axes turned so that longitudes count from the middle of the grid
-    const double middle_lon = grid.lon0 + 0.5 * (grid.n - 1) * grid.step_lon;
+    const double middle_lon = grid.lon0 + 0.5 * (grid.nx - 1) * grid.step_lon;
     const util::EnuFrame middle = util::enuAt(middle_lon, 0.0);
     const ChVector3d sun(Vdot(to_sun, middle.up), Vdot(to_sun, middle.east), to_sun.z());
     auto line_from = [&](double column, double row, double height) {
@@ -213,7 +204,7 @@ std::vector<float> ChTileSunlight::GetShares(const ChGeoGrid& grid, const std::v
     double lowest_sun = 2.0;
     for (int row = 1; row <= size; ++row) {
         for (int column = 1; column <= size; ++column) {
-            lines.push_back(line_from(column, row, heights[static_cast<std::size_t>(row) * grid.n + column]));
+            lines.push_back(line_from(column, row, heights[static_cast<std::size_t>(row) * grid.nx + column]));
             if (lines.back().sin_elevation > darkest)
                 lowest_sun = std::min(lowest_sun, lines.back().sin_elevation);
         }
@@ -223,14 +214,14 @@ std::vector<float> ChTileSunlight::GetShares(const ChGeoGrid& grid, const std::v
 
     const double step = util::deg2rad(grid.step_lat) * radius;
     Surroundings surroundings(sun, radius, step);
-    surroundings.Add(Heights(grid, heights));
+    surroundings.Add(grid, heights);
     const double half_height = 0.5 * size * step;
     const double reach = std::min(DistanceToHeight(kHighestRelief, lowest_sun, radius), radius);
     for (double scale = 2.0; (scale / 2.0 - 1.0) * half_height < reach; scale *= 2.0) {
         const ChGeoGrid wider = GridAround(grid, scale);
         std::vector<double> values;
         m_surface->GetStaticElevationGrid(wider, values);
-        surroundings.Add(Heights(wider, std::move(values)));
+        surroundings.Add(wider, std::move(values));
     }
 
     // Far terrain shades neighboring samples alike: how high the ground must be to see the Sun over it is found at a few

@@ -21,12 +21,10 @@
 // fixed obstacles around the vehicle as it goes. This shows that any Chrono::
 // Vehicle model runs on a PlanetTerrain like on any other ChTerrain.
 //
-// Command line: GeoTIFF paths form the DEM stack shared by physics and
-// rendering; with none, the Moon preset's global low resolution and Apollo 17
-// models are used, downloaded the first time. Flags: --no-rocks skips the
-// boulder field, --earth uses Earth gravity.
-// A JSON terrain file in their place takes the demo to the site it describes:
-// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
+// Flags: --no-rocks skips the boulder field, --earth uses Earth gravity.
+// --site mons_mouton takes the demo to a mountain near the
+// Moon's south pole, in place of the Apollo 17 landing site. The elevation models
+// are downloaded the first time.
 //
 // =============================================================================
 
@@ -61,10 +59,6 @@ using namespace chrono::vehicle::hmmwv;
 // Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
-// Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 10;
-
 // Physics
 const double step_size = 1e-3;
 const double render_step_size = 1.0 / 50;
@@ -81,30 +75,25 @@ const double rock_spawn_radius = 60.0;
 int main(int argc, char* argv[]) {
     std::cout << "Copyright (c) 2026 projectchrono.org\nChrono version: " << CHRONO_VERSION << std::endl;
 
-    // Command line: flags, then GeoTIFF paths.
     bool use_rocks = true;
     double gravity = ChMoon::kGravity;
-    std::vector<ChGeoTiffSource> dems;
+    DemoSite place = GetDemoSite();
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--no-rocks"))
             use_rocks = false;
         else if (!std::strcmp(argv[i], "--earth"))
             gravity = 9.81;
-        else {
-            dems.push_back({argv[i]});
-        }
+        else if (!std::strcmp(argv[i], "--site") && i + 1 < argc)
+            place = GetDemoSite(argv[++i]);
     }
 
     // Surface, site frame and quadtree world
     // One surface for physics and rendering, so the wheels ride the drawn ground.
-    auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const DemoSite place = GetDemoSite(dems);
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
     ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
 
     // Ground height in the site frame, from the surface itself (exact anywhere, no patch needed)
     auto height_at = [&](double x, double y) {
@@ -175,7 +164,7 @@ int main(int argc, char* argv[]) {
 
     // Visualization: vehicle chase camera and GUI, plus the quadtree tiles around the camera
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
+    vis_planet->AddPainter(ChMoon::CreateColorPainter());
 
     auto vis = chrono_types::make_shared<ChWheeledVehicleVisualSystemVSG>();
     vis->SetWindowTitle("HMMWV on planetary terrain");

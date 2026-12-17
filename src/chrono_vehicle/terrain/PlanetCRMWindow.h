@@ -79,7 +79,7 @@ class CH_VEHICLE_API PlanetCRMWindow {
     /// frame, is lowered to the wheel's bottom where the wheel sits below it, with walls sloping out from its edges at
     /// 35 degrees. The rut is then as deep as the wheel sank into the soil, and as sharp as the deformation filter's
     /// spacing, whatever the particle spacing; its floor carries the wheel's heights, so the drawn terrain's finer relief
-    /// is pressed flat there (planet::ChDeformationFilter::SetFlattenDepth); soil the wheels push aside shows only as berms (SetBerms). Once a wheel
+    /// is pressed flat there; soil the wheels push aside shows only as berms (SetBerms). Once a wheel
     /// is added, Publish writes the footprints alone.
     void AddWheel(std::shared_ptr<ChBody> wheel, double radius, double width, const ChVector3d& axis = ChVector3d(0, 1, 0));
 

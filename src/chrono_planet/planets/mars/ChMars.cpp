@@ -12,22 +12,24 @@
 // Authors: bgwitt
 // =============================================================================
 
-#include "chrono/core/ChDataPath.h"
 #include "chrono/core/ChTypes.h"
 
-#include "chrono_planet/filters/ChFilterChain.h"
 #include "chrono_planet/planets/mars/ChMars.h"
-#include "chrono_planet/samplers/ChNoiseElevation.h"
+#include "chrono_planet/planets/moon/ChMoon.h"
 
 namespace chrono {
 namespace planet {
 
-ChMars::ChMars() {
-    GetDems().SetDirectory(GetChronoDataFile("planet/mars/"));
-}
-
-ChPlanetBody ChMars::GetBody() const {
-    return ChPlanetBody("Mars", kRadius, kGravity);
+std::shared_ptr<ChPlanetSurface> ChMars::CreateSurface(const std::vector<ChGeoTiffSource>& dems, int zoom) {
+    const ChPlanetBody body = GetBody();
+    const auto data = dems.empty() ? nullptr : chrono_types::make_shared<ChGeoTiffStack>(body, dems);
+    auto surface = chrono_types::make_shared<ChPlanetSurface>(body, data, zoom);
+    surface->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, CraterParams(), data));
+    surface->AddFilter(chrono_types::make_shared<ChRockLayer>(body, RockParams()));
+    // The Moon's, for want of Martian slopes under a meter. At a 1 m sampling it adds 2 degrees RMS; InSight's smooth
+    // plains have 3.9 at 1 m in all (Golombek et al., JGR Planets 125, 2020).
+    surface->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, ChMoon::RoughnessParams()));
+    return surface;
 }
 
 ChCraterLayer::Params ChMars::CraterParams() {
@@ -46,7 +48,6 @@ ChCraterLayer::Params ChMars::CraterParams() {
     p.complex_depth_exp = 0.49;
     p.complex_rim_coef = 0.02;
     p.complex_rim_exp = 0.84;
-    p.floor_flattening_km = 30.0;
     return p;
 }
 
@@ -60,32 +61,6 @@ ChRockLayer::Params ChMars::RockParams() {
     p.coverage_spread = 3.0;
     p.patch_size = 40.0;
     return p;
-}
-
-ChRoughnessLayer::Params ChMars::RoughnessParams() {
-    // The Moon's, for want of Martian slopes under a meter. At a 1 m sampling it adds 2 degrees RMS; InSight's
-    // smooth plains have 3.9 at 1 m in all (Golombek et al., JGR Planets 125, 2020).
-    ChRoughnessLayer::Params p;
-    p.coarsest_wavelength = 4.0;
-    p.octaves = 8;
-    p.slope_rms = 0.02;
-    p.fine_boost = 1.4;
-    p.clod_below = 0.4;
-    p.clod_variance_share = 0.25;
-    return p;
-}
-
-std::shared_ptr<ChElevationSampler> ChMars::CreateFallback() const {
-    return chrono_types::make_shared<ChNoiseElevation>(1.0, 0.1);
-}
-
-std::shared_ptr<ChFilterChain> ChMars::CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const {
-    const ChPlanetBody body = GetBody();
-    auto chain = chrono_types::make_shared<ChFilterChain>();
-    chain->AddFilter(chrono_types::make_shared<ChCraterLayer>(body, CraterParams(), data));
-    chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, RockParams()));
-    chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, RoughnessParams()));
-    return chain;
 }
 
 }  // namespace planet

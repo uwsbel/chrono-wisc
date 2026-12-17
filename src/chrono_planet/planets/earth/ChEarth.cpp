@@ -15,81 +15,50 @@
 #include "chrono/core/ChDataPath.h"
 #include "chrono/core/ChTypes.h"
 
-#include "chrono_planet/dem/ChRasterDownload.h"
-#include "chrono_planet/filters/ChFilterChain.h"
 #include "chrono_planet/planets/earth/ChEarth.h"
-#include "chrono_planet/samplers/ChNoiseElevation.h"
+#include "chrono_planet/procedural/ChRockLayer.h"
+#include "chrono_planet/procedural/ChRoughnessLayer.h"
 
 namespace chrono {
 namespace planet {
 
-ChEarth::ChEarth() {
-    GetDems().SetDirectory(GetChronoDataFile("planet/earth/"));
-    ChDemEntry mdrs{DEM_MDRS, "mdrs_3dep_10m.tif", false, "USGS 3DEP, about 10 m, 11 km around the Mars Desert Research Station, Utah"};
-    mdrs.download = ChRasterDownload("https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n39w111/USGS_13_n39w111.tif",
-                                     {"-projwin", "-110.857", "38.4565", "-110.727", "38.3565"});
-    GetDems().Add(mdrs);
-}
-
-ChPlanetBody ChEarth::GetBody() const {
-    return ChPlanetBody("Earth", kRadius, kGravity);
-}
-
-std::vector<ChBaseReliefLayer::Params> ChEarth::SwellParams() {
-    // Frequency is lattice cells per radius: a wavelength L is 2 pi R / L. Nothing shorter than a few kilometers
-    // here: the swell's noise is single precision on the sphere, too coarse for shorter waves on a body this size.
-    std::vector<ChBaseReliefLayer::Params> swells(3);
-    swells[0].frequency = 133;  // 300 km
-    swells[0].amplitude = 400;
-    swells[1].frequency = 1334;  // 30 km
-    swells[1].amplitude = 120;
-    swells[2].frequency = 5004;  // 8 km
-    swells[2].amplitude = 60;
-    return swells;
-}
-
-ChRoughnessLayer::Params ChEarth::HillParams() {
-    ChRoughnessLayer::Params p;
-    p.coarsest_wavelength = 1024.0;
-    p.octaves = 8;
-    p.slope_rms = 0.05;
-    p.fine_boost = 0.85;  // each finer octave is gentler, as on soil-mantled hills
-    p.clod_below = 0.0;   // no clods at this scale
-    p.seed = 1;
-    return p;
-}
-
-ChRoughnessLayer::Params ChEarth::RoughnessParams() {
-    ChRoughnessLayer::Params p;
-    p.coarsest_wavelength = 4.0;
-    p.octaves = 6;
-    p.slope_rms = 0.02;
-    p.fine_boost = 1.1;
-    p.clod_below = 0.3;
-    p.clod_variance_share = 0.25;
-    return p;
-}
-
-ChRockLayer::Params ChEarth::RockParams() {
-    ChRockLayer::Params p;
-    p.coverage = 0.01;
-    p.bin_edges_m = {0.125, 0.25, 0.5, 1.0};
-    return p;
-}
-
-std::shared_ptr<ChElevationSampler> ChEarth::CreateFallback() const {
-    return chrono_types::make_shared<ChNoiseElevation>(1.0, 0.1);
-}
-
-std::shared_ptr<ChFilterChain> ChEarth::CreateFilterChain(std::shared_ptr<const ChElevationSampler> data) const {
+std::shared_ptr<ChPlanetSurface> ChEarth::CreateSurface(const std::vector<ChGeoTiffSource>& dems, int zoom) {
     const ChPlanetBody body = GetBody();
-    auto chain = chrono_types::make_shared<ChFilterChain>();
-    for (const auto& swell : SwellParams())
-        chain->AddFilter(chrono_types::make_shared<ChBaseReliefLayer>(swell, data));
-    chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, HillParams()));
-    chain->AddFilter(chrono_types::make_shared<ChRockLayer>(body, RockParams()));
-    chain->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, RoughnessParams()));
-    return chain;
+    const auto data = dems.empty() ? nullptr : chrono_types::make_shared<ChGeoTiffStack>(body, dems);
+    auto surface = chrono_types::make_shared<ChPlanetSurface>(body, data, zoom);
+    auto add_roughness = [&](double coarsest_wavelength, int octaves, double slope_rms, double fine_boost, double clod_below, int seed) {
+        ChRoughnessLayer::Params p;
+        p.coarsest_wavelength = coarsest_wavelength;
+        p.octaves = octaves;
+        p.slope_rms = slope_rms;
+        p.fine_boost = fine_boost;
+        p.clod_below = clod_below;
+        p.seed = seed;
+        surface->AddFilter(chrono_types::make_shared<ChRoughnessLayer>(body, p));
+    };
+    if (data) {
+        add_roughness(16.0, 2, 0.05, 0.8, 0.0, 1);
+    } else {
+        add_roughness(32768.0, 3, 0.012, 1.4, 0.0, 2);  // broad swells
+        add_roughness(1024.0, 8, 0.05, 0.85, 0.0, 1);   // hills, gentler toward the fine end as where soil creeps
+    }
+    ChRockLayer::Params rocks;
+    rocks.coverage = 0.01;
+    rocks.bin_edges_m = {0.125, 0.25, 0.5, 1.0};
+    surface->AddFilter(chrono_types::make_shared<ChRockLayer>(body, rocks));
+    add_roughness(4.0, 6, 0.02, 1.1, 0.3, 0);
+    return surface;
+}
+
+ChGeoTiffSource ChEarth::MdrsDem() {
+    ChGeoTiffSource source{GetChronoDataFile("planet/earth/mdrs_3dep_10m.tif")};
+    source.url = "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n39w111/USGS_13_n39w111.tif";
+    source.url_options = {"-projwin", "-110.857", "38.4565", "-110.727", "38.3565"};
+    return source;
+}
+
+std::shared_ptr<ChImagePainter> ChEarth::CreateMdrsPainter() {
+    return chrono_types::make_shared<ChImagePainter>(GetChronoDataFile("planet/earth/mdrs_naip_3m.jpg"), ChGeoRegion{-110.857, 38.3565, -110.727, 38.4565});
 }
 
 }  // namespace planet

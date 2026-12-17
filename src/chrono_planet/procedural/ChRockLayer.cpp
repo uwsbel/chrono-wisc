@@ -13,377 +13,145 @@
 // =============================================================================
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <optional>
 #include <stdexcept>
 
 #include "chrono_planet/core/PlanetMath.h"
-#include "chrono_planet/core/Perlin.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
 #include "chrono_planet/procedural/FieldGrid.h"
+#include "chrono_planet/procedural/GradientNoise.h"
 #include "chrono_planet/procedural/SphereLattice.h"
 
 namespace chrono {
 namespace planet {
 
-using field::hash01;
-using field::seeded;
-
 namespace {
 
-// Jitter-grid cell size in diameters of the class's largest rock.
-constexpr double kCellDiams = 3.0;
-// A bed's farthest reach in cells: Params::bed_radius may be at most 2 kCellDiams times this.
-constexpr double kReachCells = 0.25;
-// Bed footprint in rock diameters, for the octave fade.
-constexpr double kFadeDiams = 1.2;
+constexpr double kCellDiameters = 3.0;  // size of the cells rocks are scattered in, in diameters of the class
+constexpr int kLevels = 9;              // values k takes where it varies, evenly spaced in log k
+constexpr double kMaxCoverage = 0.5;    // k past which the model's rocks would overlap
+constexpr double kPatchContrast = 1.86; // stretches the noise that k follows, so that its extremes are reached
+constexpr double kMaxTilt = 0.6;        // rad
+// The mound a rock sits in: its radius and height, in rock radii, and its greatest height (m)
+constexpr double kMoundRadius = 1.45, kMoundRise = 0.12, kMaxMoundRise = 0.30;
 
-// Patchy cover takes one of kLevels values of k, evenly spaced in log k. One level when the cover is even.
-constexpr int kLevels = 9;
-// Ceiling on a patch's k: past it the model's rocks would overlap.
-constexpr double kMaxCoverage = 0.5;
-
-struct Octave {
-    field::SphereLattice lattice{1.0};   // the cells the class's rocks are scattered in, one at most to a cell
-    double reachRad;                     // as far as a rock's bed reaches from its center, as an angle
-    double minDiameterM, maxDiameterM;
-    double diameterDeg, cellSizeDeg;
-    double density;                            // probability this cell holds a rock, the most of any level
-    std::array<double, kLevels> levelDensity;  // the same, for each level of k
-    double invMinDiameterM, invMaxDiameterM;   // 1/D at the bin edges, for the within-bin draw
-};
-
-// Expected rocks per square meter with diameters in [minDiameterM, maxDiameterM], Simpson's rule over the diameter density.
-double binDensityPerM2(double coverage, double qa, double qb, double minDiameterM, double maxDiameterM) {
-    const double exponentialDecay = qa + qb / coverage;
-    const auto densityAtDiameter = [&](double diameterM) {
-        return (4.0 * coverage * exponentialDecay / CH_PI) *
-               std::exp(-exponentialDecay * diameterM) / (diameterM * diameterM);
-    };
-    constexpr int kSteps = 64;   // even
-    const double diameterStepM = (maxDiameterM - minDiameterM) / kSteps;
-    double sum = densityAtDiameter(minDiameterM) + densityAtDiameter(maxDiameterM);
-    for (int i = 1; i < kSteps; ++i) {
-        sum += densityAtDiameter(minDiameterM + i * diameterStepM) * ((i & 1) ? 4.0 : 2.0);
-    }
-    return sum * diameterStepM / 3.0;
+// Rocks per square meter with diameters from d0 to d1 (m): the integral, by Simpson's rule, of the model's cover over a rock's area.
+double CountPerSquareMeter(double k, double q, double d0, double d1) {
+    auto density = [&](double d) { return 4.0 * k * q / CH_PI * std::exp(-q * d) / (d * d); };
+    constexpr int kSteps = 64;
+    const double step = (d1 - d0) / kSteps;
+    double sum = density(d0) + density(d1);
+    for (int i = 1; i < kSteps; ++i)
+        sum += density(d0 + i * step) * (i % 2 ? 4.0 : 2.0);
+    return sum * step / 3.0;
 }
-
-// A rock's plinth, squared reach and rise, hoisted out of the per-sample evaluation.
-struct Bedding {
-    double radiusSquaredM2, riseM;
-    Bedding(const ChRockLayer::Params& params, double radiusM) {
-        const double radiusMWithBedding = params.bed_radius * radiusM;
-        radiusSquaredM2 = radiusMWithBedding * radiusMWithBedding;
-        riseM = std::min(params.bed_max_rise, params.bed_rise * radiusM);
-    }
-    // Relief in meters at a squared distance in square meters from the center. Straight-line so a footprint row vectorizes.
-    double reliefMAtDistanceSquared(double distanceSquaredM2) const {
-        const double u = 1.0 - distanceSquaredM2 / radiusSquaredM2;
-        return (distanceSquaredM2 < radiusSquaredM2) ? riseM * u * u : 0.0;   // C1, zero slope at the rim
-    }
-};
 
 }  // namespace
 
-// Parameters with their derived per-class tables.
-struct ChRockLayer::Model {
-    Params params;
-    double kmPerDeg;
-    std::vector<Octave> octaves;
-    int levels = 1;           // 1 with even cover, else kLevels
-    float patchScale = 0.f;   // noise lattice cells per unit of the sphere's radius
-
-    // What a level multiplies the cover by: 1 / spread at level 0, spread at the last.
-    double levelFactor(int level) const {
-        return std::pow(params.coverage_spread, 2.0 * level / (levels - 1) - 1.0);
-    }
-    // k of a level.
-    double levelCoverage(int level) const {
-        return levels == 1 ? params.coverage : std::min(kMaxCoverage, params.coverage * levelFactor(level));
-    }
-    // Rocks per square meter with diameters in a class, at a level.
-    double classDensityPerM2(const Octave& o, int level) const {
-        if (!params.distribution)
-            return binDensityPerM2(levelCoverage(level), params.qa, params.qb, o.minDiameterM, o.maxDiameterM);
-        const double perM2 = params.distribution->GetCumulative(o.minDiameterM) - params.distribution->GetCumulative(o.maxDiameterM);
-        return std::max(0.0, perM2) * (levels == 1 ? 1.0 : levelFactor(level));
-    }
-    // The level of k at a point, from smooth noise on the sphere.
-    int levelAt(double lonDeg, double latDeg) const {
-        if (levels == 1) {
-            return 0;
-        }
-        // The mean of three noises seldom passes 0.4 either way; stretched so the extremes are reached.
-        const double n = std::clamp(2.5 * Perlin::onSphere(util::dirFromLonLat(lonDeg, latDeg), patchScale), -1.0, 1.0);
-        return std::clamp(static_cast<int>(0.5 * (n + 1.0) * levels), 0, levels - 1);
-    }
-    int count() const { return static_cast<int>(octaves.size()); }
-    float hash(int gx, int gy, int salt) const { return hash01(gx, gy, seeded(salt, params.seed)); }
-
-    // Bedding octave fade, gated on the plinth's footprint.
-    double beddingFade(int octaveIndex, double invSpacingDeg) const {
-        return field::resolutionFade(octaves[octaveIndex].diameterDeg * kFadeDiams * invSpacingDeg, field::kFadeZeroSamples, field::kFadeFullSamples);
-    }
-
-    // One rock's placement, a pure function of its class and cell. Returns nullopt if the cell holds no rock.
-    std::optional<ChRockInstance> makeInstance(int face, int column, int row, int octaveIndex) const {
-        ChRockInstance rock;
-        const Octave& octaveInfo = octaves[octaveIndex];
-        const int gx = field::SphereLattice::column(face, column), gy = row;
-        // Cells are smaller toward a face's edges: fewer of them hold a rock, so the ground holds as many to the
-        // square meter everywhere.
-        const double share = octaveInfo.lattice.relativeArea(column + 0.5, row + 0.5);
-        const float keep = hash(gx, gy, octaveIndex * 29 + 101);
-        if (keep > octaveInfo.density * share) {
-            return std::nullopt;
-        }
-        // Patchy cover: the cell's own k decides. Looked up only for the cells the richest k would fill.
-        if (levels > 1) {
-            double cellLonDeg, cellLatDeg;
-            field::lonLatOfDirection(octaveInfo.lattice.direction(face, column + 0.5, row + 0.5), cellLonDeg, cellLatDeg);
-            if (keep > octaveInfo.levelDensity[levelAt(cellLonDeg, cellLatDeg)] * share) {
-                return std::nullopt;
-            }
-        }
-        rock.id = (static_cast<std::uint64_t>(octaveIndex) << 60) ^
-                  (static_cast<std::uint64_t>(static_cast<std::uint32_t>(gx)) << 30) ^
-                  static_cast<std::uint64_t>(static_cast<std::uint32_t>(gy));
-        field::lonLatOfDirection(octaveInfo.lattice.direction(face, column + hash(gx, gy, octaveIndex * 29 + 102), row + hash(gx, gy, octaveIndex * 29 + 103)), rock.lon,
-                                 rock.lat);
-        // Diameter within the bin from the D^-2 law, continuous across bin edges.
-        const double u = hash(gx, gy, octaveIndex * 29 + 104);
-        const double diameterM = 1.0 / (octaveInfo.invMinDiameterM + u * (octaveInfo.invMaxDiameterM - octaveInfo.invMinDiameterM));
-        rock.radius = static_cast<float>(0.5 * diameterM);
-        rock.size_class = static_cast<std::uint8_t>(octaveIndex);
-
-        rock.yaw = static_cast<float>(CH_2PI * hash(gx, gy, octaveIndex * 29 + 110));
-        const double tiltSample = hash(gx, gy, octaveIndex * 29 + 111);
-        rock.tilt = static_cast<float>(params.max_tilt * tiltSample * tiltSample);   // squared, to skew toward upright
-        rock.tilt_azimuth = static_cast<float>(CH_2PI * hash(gx, gy, octaveIndex * 29 + 112));
-        rock.bury_fraction = static_cast<float>(0.15 + 0.25 * hash(gx, gy, octaveIndex * 29 + 113));
-        // Resolved modulo the number of shapes by the consumer.
-        rock.shape_index = static_cast<std::uint16_t>(hash(gx, gy, octaveIndex * 29 + 114) * 65535.f);
-        return rock;
-    }
+struct ChRockLayer::SizeClass {
+    field::SphereLattice lattice;   // the cells
+    double min_diameter, max_diameter;
+    std::vector<double> densities;  // probability that a cell holds a rock, for each level of k
 };
 
-// -----------------------------------------------------------------------------
-
-ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) {
+ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) : m_params(params), m_radius(body.GetRadius()) {
+    if (!(params.coverage >= 0 && params.coverage < kMaxCoverage) || !(params.coverage_spread >= 1) || !(params.patch_size > 0))
+        throw std::invalid_argument("ChRockLayer: coverage must lie in [0, 0.5), coverage_spread be at least 1 and patch_size positive");
     const auto& edges = params.bin_edges_m;
-    for (size_t i = 0; i < edges.size(); ++i) {
-        if (!(edges[i] > 0) || (i > 0 && !(edges[i] > edges[i - 1])))
+    for (size_t i = 0; i + 1 < edges.size() && params.coverage > 0; ++i) {
+        if (!(edges[i] > 0 && edges[i] < edges[i + 1]))
             throw std::invalid_argument("ChRockLayer: bin_edges_m must be positive and strictly increasing");
-    }
-    if (params.coverage < 0 || params.coverage >= 1)
-        throw std::invalid_argument("ChRockLayer: coverage must lie in [0, 1)");
-    if (params.distribution && params.coverage > 0)
-        throw std::invalid_argument("ChRockLayer: give either a coverage or a distribution");
-    if (!(params.coverage_spread >= 1) || !(params.patch_size > 0))
-        throw std::invalid_argument("ChRockLayer: coverage_spread must be at least 1 and patch_size positive");
-
-    if (!(params.bed_rise >= 0) || !(params.bed_max_rise >= 0) || !(params.bed_radius >= 1 && params.bed_radius <= 2 * kCellDiams * kReachCells))
-        throw std::invalid_argument("ChRockLayer: bed_rise and bed_max_rise must not be negative, and bed_radius lie in [1, 1.5]");
-    if (!(params.min_bury >= 0) || !(params.max_tilt >= 0 && params.max_tilt <= CH_PI_2))
-        throw std::invalid_argument("ChRockLayer: min_bury must not be negative, and max_tilt lie in [0, pi/2]");
-
-    auto model = std::make_unique<Model>();
-    model->params = params;
-    model->kmPerDeg = body.GetMetersPerDegree() / 1000.0;
-    model->levels = params.coverage_spread > 1 ? kLevels : 1;
-    model->patchScale = static_cast<float>(body.GetRadius() / params.patch_size);
-    // With no cover there are no rocks at all, so no classes to walk.
-    if (params.coverage > 0 || params.distribution) {
-        for (size_t i = 0; i + 1 < edges.size(); ++i) {
-            Octave o;
-            o.minDiameterM = edges[i];
-            o.maxDiameterM = edges[i + 1];
-            o.diameterDeg = (o.maxDiameterM / 1000.0) / model->kmPerDeg;
-            o.cellSizeDeg = o.diameterDeg * kCellDiams;
-            o.lattice = field::SphereLattice(util::deg2rad(o.cellSizeDeg));
-            o.reachRad = 1.001 * util::deg2rad(0.5 * params.bed_radius * o.diameterDeg);
-            // One candidate per cell, so the expected count must fit in it.
-            const double cellM = o.maxDiameterM * kCellDiams;
-            o.density = 0.0;
-            o.levelDensity.fill(0.0);
-            for (int level = 0; level < model->levels; ++level) {
-                o.levelDensity[level] = std::min(1.0, model->classDensityPerM2(o, level) * cellM * cellM);
-                o.density = std::max(o.density, o.levelDensity[level]);
-            }
-            o.invMinDiameterM = 1.0 / o.minDiameterM;
-            o.invMaxDiameterM = 1.0 / o.maxDiameterM;
-            model->octaves.push_back(o);
+        const double cell = edges[i + 1] * kCellDiameters;
+        SizeClass info{field::SphereLattice(cell / m_radius), edges[i], edges[i + 1], {}};
+        const int levels = params.coverage_spread > 1 ? kLevels : 1;
+        for (int level = 0; level < levels; ++level) {
+            const double factor = levels == 1 ? 1.0 : std::pow(params.coverage_spread, 2.0 * level / (levels - 1) - 1.0);
+            const double k = std::min(kMaxCoverage, params.coverage * factor);
+            info.densities.push_back(std::min(1.0, CountPerSquareMeter(k, params.qa + params.qb / k, edges[i], edges[i + 1]) * cell * cell));
         }
+        m_classes.push_back(std::move(info));
     }
-    m_model = std::move(model);
 }
 
 ChRockLayer::~ChRockLayer() = default;
 
-const ChRockLayer::Params& ChRockLayer::GetParams() const {
-    return m_model->params;
-}
-
-int ChRockLayer::GetNumClasses() const {
-    return m_model->count();
-}
-
-double ChRockLayer::GetClassDiameter(int sizeClass) const {
-    return (sizeClass >= 0 && sizeClass < m_model->count()) ? m_model->octaves[sizeClass].maxDiameterM : 0.0;
-}
-
-double ChRockLayer::GetCoverage(double lon_deg, double lat_deg) const {
-    return m_model->levelCoverage(m_model->levelAt(lon_deg, lat_deg));
-}
-
-// Coarsest class, not class 0, since the bins run finest first.
 double ChRockLayer::GetMaxRadius() const {
-    return m_model->octaves.empty() ? 0.0 : 0.5 * m_model->octaves.back().maxDiameterM;
+    return m_classes.empty() ? 0.0 : 0.5 * m_classes.back().max_diameter;
 }
 
-std::vector<ChRockInstance> ChRockLayer::Query(double minLonDeg, double minLatDeg, double maxLonDeg, double maxLatDeg,
-                                               double minRadiusM) const {
-    const Model& m = *m_model;
-    std::vector<ChRockInstance> out;
-    for (int octaveIndex = 0; octaveIndex < m.count(); ++octaveIndex) {
-        const Octave& octaveInfo = m.octaves[octaveIndex];
-        // Whole class too small to be asked for.
-        if (0.5 * octaveInfo.maxDiameterM < minRadiusM) {
+// The level of k in a direction, from noise on the sphere.
+size_t ChRockLayer::GetCoverageLevel(const ChVector3d& direction) const {
+    const ChVector3d p = direction * (m_radius / m_params.patch_size);
+    double noise = 0.0;
+    for (int axis = 0; axis < 3; ++axis)
+        field::addGradientNoiseRow(p[axis], 0.0, p[(axis + 1) % 3], {1.0, 0.0}, field::seeded(axis, m_params.seed), 1.0, false, 1, &noise);
+    return static_cast<size_t>(std::clamp(0.5 * (kPatchContrast * noise + 1.0) * kLevels, 0.0, kLevels - 1.0));
+}
+
+// The rock of a cell, or false if it has none.
+bool ChRockLayer::MakeRock(int size_class, int face, int column, int row, ChRockInstance& rock) const {
+    const SizeClass& info = m_classes[size_class];
+    const int gx = field::SphereLattice::column(face, column);
+    auto random = [&](int k) -> double { return field::hash01(gx, row, field::seeded(size_class * 29 + k, m_params.seed)); };
+    // Cells are smaller toward a face's edges, so fewer of them hold a rock
+    const double draw = random(101) / info.lattice.relativeArea(column + 0.5, row + 0.5);
+    if (draw > info.densities.back() ||
+        (info.densities.size() > 1 && draw > info.densities[GetCoverageLevel(info.lattice.direction(face, column + 0.5, row + 0.5))]))
+        return false;
+    rock.id = (static_cast<std::uint64_t>(size_class) << 60) ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(gx)) << 30) ^ static_cast<std::uint32_t>(row);
+    field::lonLatOfDirection(info.lattice.direction(face, column + random(102), row + random(103)), rock.lon, rock.lat);
+    // Diameters fall off as D^-2 within a class, which is continuous from one to the next
+    rock.radius = static_cast<float>(0.5 / util::lerp(1.0 / info.min_diameter, 1.0 / info.max_diameter, random(104)));
+    rock.yaw = static_cast<float>(CH_2PI * random(110));
+    rock.tilt = static_cast<float>(kMaxTilt * random(111) * random(111));  // most stand upright
+    rock.tilt_azimuth = static_cast<float>(CH_2PI * random(112));
+    rock.bury_fraction = static_cast<float>(0.15 + 0.25 * random(113));
+    rock.shape_index = static_cast<std::uint16_t>(static_cast<float>(random(114)) * 65535.f);
+    return true;
+}
+
+std::vector<ChRockInstance> ChRockLayer::Query(double min_lon, double min_lat, double max_lon, double max_lat, double min_radius) const {
+    const field::Cap cap = field::capOfBox(min_lon, min_lat, max_lon, max_lat);
+    std::vector<ChRockInstance> rocks;
+    for (int c = 0; c < static_cast<int>(m_classes.size()); ++c) {
+        if (0.5 * m_classes[c].max_diameter < min_radius)
             continue;
-        }
-        ChVector3d middle;
-        double radius;
-        field::capOfBox(minLonDeg, minLatDeg, maxLonDeg, maxLatDeg, middle, radius);
-        {
-            octaveInfo.lattice.forEachCellInCap(middle, radius, [&](int face, int column, int row) {
-                auto instance = m.makeInstance(face, column, row, octaveIndex);
-                if (!instance) {
-                    return;
-                }
-                // The rectangle's longitudes may run past 180: the rock's the same
-                instance->lon += 360.0 * std::round((0.5 * (minLonDeg + maxLonDeg) - instance->lon) / 360.0);
-                const ChRockInstance& rock = *instance;
-                if (rock.radius < minRadiusM) {
-                    return;
-                }
-                // Half-open on the max edges, so adjacent queries neither duplicate nor drop a rock.
-                if (rock.lon < minLonDeg || rock.lon >= maxLonDeg) {
-                    return;
-                }
-                if (rock.lat < minLatDeg || rock.lat >= maxLatDeg) {
-                    return;
-                }
-                out.push_back(rock);
-            });
-        }
-    }
-    return out;
-}
-
-double ChRockLayer::GetCenterRise(const ChRockInstance& rock, double bottomExtentM, double totalHeightM) const {
-    // Bury at least min_bury, and never past the equator.
-    const double burialDepthM = std::min(0.5 * totalHeightM, std::max(m_model->params.min_bury, rock.bury_fraction * totalHeightM));
-    return bottomExtentM - burialDepthM;
-}
-
-// One point: the rocks of the cells that hold a point as near as a bed of the class reaches.
-double ChRockLayer::GetHeight(double lonDeg, double latDeg, double sampleSpacingDeg) const {
-    const Model& m = *m_model;
-    const double invSampleSpacingDeg = 1.0 / std::max(sampleSpacingDeg, 1e-9);
-    const double cosLat = util::cosLatClamped(latDeg);
-    const double mPerDeg = m.kmPerDeg * 1000.0;
-    const ChVector3d here = util::dirFromLonLat(lonDeg, latDeg);
-    double reliefM = 0.0;
-    for (int octaveIndex = 0; octaveIndex < m.count(); ++octaveIndex) {
-        const double fade = m.beddingFade(octaveIndex, invSampleSpacingDeg);
-        if (fade <= 0.0) {
-            break;
-        }
-        const Octave& octaveInfo = m.octaves[octaveIndex];
-        octaveInfo.lattice.forEachCellInCap(here, octaveInfo.reachRad, [&](int face, int column, int row) {
-            const auto instance = m.makeInstance(face, column, row, octaveIndex);
-            if (!instance) {
+        m_classes[c].lattice.forEachCellInCap(cap.center, cap.radius, [&](int face, int column, int row) {
+            ChRockInstance rock;
+            if (!MakeRock(c, face, column, row, rock) || rock.radius < min_radius)
                 return;
-            }
-            const ChRockInstance& rock = *instance;
-            double dLon = lonDeg - rock.lon;
-            if (dLon > 180.0) {
-                dLon -= 360.0;
-            } else if (dLon < -180.0) {
-                dLon += 360.0;
-            }
-            const double dx = dLon * cosLat * mPerDeg, dy = (latDeg - rock.lat) * mPerDeg;
-            reliefM += Bedding(m.params, rock.radius).reliefMAtDistanceSquared(dx * dx + dy * dy) * fade;
+            rock.lon = field::nearestTurn(rock.lon, cap.lon);
+            if (rock.lon >= min_lon && rock.lon < max_lon && rock.lat >= min_lat && rock.lat < max_lat)
+                rocks.push_back(rock);
         });
     }
-    return reliefM;
+    return rocks;
 }
 
-namespace {
-
-// Rows `rows` only. Walks every cell whose bed can reach the band, in the same order whatever the bands.
-void addBeddingGridRows(const ChRockLayer::Model& m, const ChGeoGrid& grid, field::RowRange rows, std::vector<double>& heightsM) {
-    if (rows.begin >= rows.end) {
-        return;
-    }
-    const double invSampleSpacingDeg = 1.0 / std::max(grid.spacing, 1e-9);
-    const double lon1 = grid.lon0 + (grid.n - 1) * grid.step_lon;
-    const double latB0 = grid.lat0 + rows.begin * grid.step_lat, latB1 = grid.lat0 + (rows.end - 1) * grid.step_lat;
-    const double mPerDeg = m.kmPerDeg * 1000.0;
-    ChVector3d middle;
-    double radius;
-    field::capOfBox(grid.lon0, latB0, lon1, latB1, middle, radius);
-    const double middleLonDeg = 0.5 * (grid.lon0 + lon1);
-    std::vector<double> cosLat(grid.n);
-    for (int j = rows.begin; j < rows.end; ++j) {
-        cosLat[j] = util::cosLatClamped(grid.lat0 + j * grid.step_lat);
-    }
-
-    for (int octaveIndex = 0; octaveIndex < m.count(); ++octaveIndex) {
-        const double fade = m.beddingFade(octaveIndex, invSampleSpacingDeg);
-        if (fade <= 0.0) {
-            break;
-        }
-        const Octave& octaveInfo = m.octaves[octaveIndex];
-        // Cells whose bed can touch the band.
-        {
-            octaveInfo.lattice.forEachCellInCap(middle, radius + octaveInfo.reachRad, [&](int face, int column, int row) {
-                auto instance = m.makeInstance(face, column, row, octaveIndex);
-                if (!instance) {
-                    return;
+void ChRockLayer::ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
+    const double m_per_deg = util::metersPerDegree(m_radius);
+    const auto cosines = field::rowCosines(grid);
+    const field::Cap cap = field::capOfGrid(grid);
+    for (int c = 0; c < static_cast<int>(m_classes.size()); ++c) {
+        const SizeClass& info = m_classes[c];
+        const double fade = field::resolutionFade(1.2 * info.max_diameter / m_per_deg / grid.spacing);
+        if (fade <= 0.0)
+            continue;  // larger ones may still show
+        info.lattice.forEachCellInCap(cap.center, cap.radius + 1.001 * 0.5 * kMoundRadius * info.max_diameter / m_radius, [&](int face, int column, int row) {
+            ChRockInstance rock;
+            if (!MakeRock(c, face, column, row, rock))
+                return;
+            const double reach = kMoundRadius * rock.radius, rise = fade * std::min(kMaxMoundRise, kMoundRise * rock.radius);
+            const double lon = field::nearestTurn(rock.lon, cap.lon);
+            field::scatterDisc(grid, cosines, lon, rock.lat, reach, m_per_deg, [&](int j, int i0, int i1, double north, double m_per_deg_lon) {
+                for (int i = i0; i <= i1; ++i) {
+                    const double east = (grid.GetLon(i) - lon) * m_per_deg_lon;
+                    const double u = 1.0 - (east * east + north * north) / (reach * reach);
+                    heights[static_cast<size_t>(j) * grid.nx + i] += rise * u * u;
                 }
-                // The grid's longitudes run on from its first, past 180 if need be: the rock's the same
-                instance->lon += 360.0 * std::round((middleLonDeg - instance->lon) / 360.0);
-                const ChRockInstance& rock = *instance;
-                const double reachM = m.params.bed_radius * rock.radius;
-                const Bedding bed(m.params, rock.radius);
-                field::scatterFootprint(grid, rows, rock.lon, rock.lat, reachM / mPerDeg,
-                                        [&](int j) { return reachM / (mPerDeg * cosLat[j]); },
-                                        [&](int j, int i0, int i1) {
-                                            const double dy = (grid.lat0 + j * grid.step_lat - rock.lat) * mPerDeg;
-                                            // Locals, since through `grid` they could alias the row and the loop stops vectorizing.
-                                            const double rowCosLat = cosLat[j], lon0 = grid.lon0, stepLon = grid.step_lon, rockLon = rock.lon;
-                                            double* row = &heightsM[static_cast<size_t>(j) * grid.n];
-                                            for (int i = i0; i <= i1; ++i) {
-                                                const double dx = (lon0 + i * stepLon - rockLon) * rowCosLat * mPerDeg;
-                                                row[i] += bed.reliefMAtDistanceSquared(dx * dx + dy * dy) * fade;
-                                            }
-                                        });
             });
-        }
+        });
     }
-}
-
-}  // namespace
-
-void ChRockLayer::AddToGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
-    const Model& m = *m_model;
-    if (m.octaves.empty()) {
-        return;
-    }
-    field::forEachRowBand(grid.n, [&](field::RowRange rows) { addBeddingGridRows(m, grid, rows, heights); });
 }
 
 }  // namespace planet

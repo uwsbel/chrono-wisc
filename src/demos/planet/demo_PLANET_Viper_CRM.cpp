@@ -70,9 +70,7 @@ using namespace chrono::vehicle;
 using namespace chrono::viper;
 using namespace chrono::fsi::sph;
 
-// Landing site (Apollo 17 region), quadtree zoom of the physics surface
-const double site_lon = 30.75;
-const double site_lat = 20.19;
+// Quadtree zoom of the physics surface
 const int zoom = 15;
 
 const double gravity = ChMoon::kGravity;
@@ -167,12 +165,11 @@ int main(int argc, char* argv[]) {
     }
 
     // Surface and site frame; the drawn terrain is a view of the surface with the ruts on top
-    auto surface = CreateSiteSurface({}, zoom);
-    if (!surface)
-        return 1;
-    ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
+    const DemoSite place = GetDetailedDemoSite();
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
+    ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     auto ruts = chrono_types::make_shared<ChDeformationFilter>(site, 0.025);
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface->CreateView(ruts), 10);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface->CreateView(ruts));
 
     // Rover, resting on the surface, headed along the start's smooth path
     ChSystemNSC sys;
@@ -261,7 +258,7 @@ int main(int argc, char* argv[]) {
     std::shared_ptr<vsg3d::ChVisualSystemVSG> vis;
     if (use_vis) {
         auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-        vis_planet->SetGroundImage(GetDemoGroundImage({}));
+        vis_planet->AddPainter(ChMoon::CreateColorPainter());
         vis_planet->SetDeformationColoring(ruts, 0.03);
         vis = chrono_types::make_shared<vsg3d::ChVisualSystemVSG>();
         vis->AttachSystem(&sys);

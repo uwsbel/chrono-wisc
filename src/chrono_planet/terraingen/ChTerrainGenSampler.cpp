@@ -12,6 +12,7 @@
 // Authors: bgwitt
 // =============================================================================
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -34,49 +35,37 @@ std::shared_ptr<const terraingen::Terrain> LoadTerrain(const std::string& config
 
 }  // namespace
 
-ChTerrainGenSampler::ChTerrainGenSampler(const ChPlanetBody& body, const std::string& config_file, double default_spacing)
-    : ChTerrainGenSampler(body, LoadTerrain(config_file), default_spacing) {}
+ChTerrainGenSampler::ChTerrainGenSampler(const ChPlanetBody& body, const std::string& config_file) : ChTerrainGenSampler(body, LoadTerrain(config_file)) {}
 
-ChTerrainGenSampler::ChTerrainGenSampler(const ChPlanetBody& body, std::shared_ptr<const terraingen::Terrain> terrain, double default_spacing)
-    : m_terrain(std::move(terrain)), m_meters_per_degree(body.GetMetersPerDegree()), m_default_spacing(default_spacing) {
-    if (!m_terrain)
-        throw std::invalid_argument("ChTerrainGenSampler: null terrain");
-    if (!(default_spacing > 0))
-        throw std::invalid_argument("ChTerrainGenSampler: default_spacing must be positive");
+ChTerrainGenSampler::ChTerrainGenSampler(const ChPlanetBody& body, std::shared_ptr<const terraingen::Terrain> terrain)
+    : m_terrain(std::move(terrain)), m_meters_per_degree(body.GetMetersPerDegree()) {
     const terraingen::Surface& surface = m_terrain->Surface();
     if (!surface.IsSphere() || std::abs(surface.Radius() - body.GetRadius()) > 1e-6 * body.GetRadius())
         throw std::invalid_argument("ChTerrainGenSampler: the terrain must lie on a sphere of the radius of " + body.GetName() + " (" + std::to_string(body.GetRadius()) + " m)");
 }
 
-ChTerrainGenSampler::~ChTerrainGenSampler() {}
-
-double ChTerrainGenSampler::GetHeight(double lon_deg, double lat_deg, double spacing_deg) const {
-    const double spacing = spacing_deg > 0 ? spacing_deg * m_meters_per_degree : m_default_spacing;
-    return m_terrain->HeightAt(lon_deg, lat_deg, spacing);  // NaN where it has no data, as here
-}
-
 void ChTerrainGenSampler::GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const {
-    const size_t n = static_cast<size_t>(grid.n);
+    if (heights.size() == 1) {  // a raster of one cell has no cell size to go by
+        heights[0] = m_terrain->HeightAt(grid.lon0, grid.lat0, grid.spacing * m_meters_per_degree);
+        return;
+    }
     // Chrono's samples are the centers of TerrainGen's cells: a north-up raster whose first row is Chrono's last
+    const size_t columns = grid.nx, rows = grid.ny;
     terraingen::RasterGrid raster;
-    raster.width = n;
-    raster.height = n;
+    raster.width = columns;
+    raster.height = rows;
     raster.transform.originX = grid.lon0 - 0.5 * grid.step_lon;
     raster.transform.pixelWidth = grid.step_lon;
-    raster.transform.originY = grid.lat0 + (grid.n - 0.5) * grid.step_lat;
+    raster.transform.originY = grid.lat0 + (rows - 0.5) * grid.step_lat;
     raster.transform.pixelHeight = -grid.step_lat;
     terraingen::EvaluationOptions options;
-    options.spacing = grid.spacing > 0 ? grid.spacing * m_meters_per_degree : 0.0;
+    options.spacing = grid.spacing * m_meters_per_degree;
     options.threads = 1;  // the caller is already one of several threads
     options.backend = terraingen::Backend::Cpu;
-    std::vector<float> values(n * n);
+    std::vector<float> values(columns * rows);
     m_terrain->Fill(raster, terraingen::Span<float>(values.data(), values.size()), options);
-    heights.resize(n * n);
-    for (size_t j = 0; j < n; ++j) {
-        const float* row = &values[(n - 1 - j) * n];
-        for (size_t i = 0; i < n; ++i)
-            heights[j * n + i] = row[i];
-    }
+    for (size_t j = 0; j < rows; ++j)
+        std::copy_n(&values[(rows - 1 - j) * columns], columns, &heights[j * columns]);
 }
 
 }  // namespace planet

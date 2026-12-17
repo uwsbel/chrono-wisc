@@ -39,14 +39,10 @@ namespace planet {
 /// few kilometers a surface simulation covers; z is elevation above the origin's elevation.
 class CH_PLANET_API ChSiteFrame {
   public:
-    /// Construct a site frame on a sphere of the given radius (m), at the given origin (degrees, meters).
-    ChSiteFrame(double radius, double origin_lon_deg, double origin_lat_deg, double origin_elev_m)
-        : m_radius(radius), m_lon0(origin_lon_deg), m_lat0(origin_lat_deg), m_elev0(origin_elev_m) {}
-
-    /// Construct a site frame on the body's reference sphere, at the given origin (degrees, meters).
+    /// A frame on the body's reference sphere with its origin at the given point (degrees, meters).
     /// ChPlanetSurface::MakeSiteFrame builds one with the origin on the surface.
     ChSiteFrame(const ChPlanetBody& body, double origin_lon_deg, double origin_lat_deg, double origin_elev_m)
-        : ChSiteFrame(body.GetRadius(), origin_lon_deg, origin_lat_deg, origin_elev_m) {}
+        : m_radius(body.GetRadius()), m_lon0(origin_lon_deg), m_lat0(origin_lat_deg), m_elev0(origin_elev_m) {}
 
     /// Convert a planet position (degrees, meters) to site coordinates.
     ChVector3d ToLocal(double lon_deg, double lat_deg, double elev_m) const {
@@ -84,7 +80,7 @@ class CH_PLANET_API ChSiteFrame {
     double m_elev0;
 };
 
-/// A rectangle of site x/y coordinates (m), for example a CRM soil window or a hole cut out of the terrain.
+/// A rectangle of site x/y coordinates (m), for example a CRM soil window.
 struct CH_PLANET_API ChSiteRegion {
     double min_x = 0, min_y = 0, max_x = 0, max_y = 0;
 

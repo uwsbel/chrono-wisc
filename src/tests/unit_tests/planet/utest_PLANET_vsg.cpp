@@ -9,9 +9,6 @@
 // http://projectchrono.org/license-chrono.txt.
 //
 // =============================================================================
-//
-// The level-of-detail quadtree: its root tiles cover the body once, and its
-//
 // What the VSG plugin of Chrono::Planet draws tiles with, as far as it needs no window.
 //
 // =============================================================================
@@ -40,17 +37,15 @@ ChVector3d NormalOf(uint32_t texel) {
     return ChVector3d(component(0), component(10), component(20));
 }
 
-// The procedural Moon, split down to a camera 100 m above the site.
+// The procedural Moon.
 struct Scene {
-    std::shared_ptr<ChPlanetSurface> surface = ChMoon().CreateSurface();
+    std::shared_ptr<ChPlanetSurface> surface = ChMoon::CreateSurface();
     ChSiteFrame site = surface->MakeSiteFrame(30.75, 20.19);
     ChTilePlacement placement{site, ChTilePlacement::Shape::SPHERE};
-    ChPlanetQuadtree quadtree{surface, 10};
+    std::shared_ptr<ChPlanetQuadtree> quadtree = chrono_types::make_shared<ChPlanetQuadtree>(surface);
     ChTileNormalsVSG normals{surface, placement};
-    Scene() {
-        quadtree.SetMaxZoom(12);
-        quadtree.Update(placement.ToPlanet(ChVector3d(0, 0, 100)));
-    }
+    Scene() { quadtree->SetMaxZoom(12); }
+    ChTileLoaderVSG::View GetView(const ChVector3d& camera) const { return {placement.ToPlanet(camera), 0, 0, VNULL, 0}; }
 };
 
 }  // namespace
@@ -58,8 +53,9 @@ struct Scene {
 // The second level of a tile's normal map is its quarter of its parent's, so that the two can change places unseen.
 TEST(PlanetVSG, NormalMapsGoOnInTheParents) {
     Scene scene;
+    scene.quadtree->Update(scene.placement.ToPlanet(ChVector3d(0, 0, 100)));
     int checked = 0;
-    for (const ChTileMesh* tile : scene.quadtree.GetMeshes()) {
+    for (const ChTileMesh* tile : scene.quadtree->GetMeshes()) {
         if (tile->level < 11)
             continue;
         ASSERT_NE(tile->parent, nullptr);
@@ -82,7 +78,8 @@ TEST(PlanetVSG, NormalMapsGoOnInTheParents) {
 // A map holds the slopes of the surface: here under the site, where the tiles' frame is east, north and up.
 TEST(PlanetVSG, NormalMapHoldsTheSlopes) {
     Scene scene;
-    for (const ChTileMesh* tile : scene.quadtree.GetMeshes()) {
+    scene.quadtree->Update(scene.placement.ToPlanet(ChVector3d(0, 0, 100)));
+    for (const ChTileMesh* tile : scene.quadtree->GetMeshes()) {
         const double column = (30.75 - tile->west) / tile->width * size, row = (20.19 - tile->south) / tile->height * size;
         if (column < 0 || column >= size || row < 0 || row >= size)
             continue;
@@ -104,43 +101,29 @@ TEST(PlanetVSG, NormalMapHoldsTheSlopes) {
 // The changes that a loader hands over add up to the tiles that the quadtree has for the last view.
 TEST(PlanetVSG, LoadedChangesAddUp) {
     Scene scene;
-    auto quadtree = std::make_shared<ChPlanetQuadtree>(scene.surface, 10);
-    quadtree->SetMaxZoom(12);
-    ChTileLoaderVSG loader(quadtree, scene.placement);
-    EXPECT_TRUE(loader.IsIdle());
-    EXPECT_FALSE(loader.Take(true));
-
+    ChTileLoaderVSG loader(scene.quadtree, scene.placement);
     std::unordered_set<std::uint64_t> drawn;
     for (const ChVector3d& camera : {ChVector3d(0, 0, 20000), ChVector3d(3000, 0, 2000), ChVector3d(0, 0, 100)}) {
-        loader.Start({scene.placement.ToPlanet(camera), std::nullopt});
-        EXPECT_FALSE(loader.IsIdle());
-        const auto change = loader.Take(true);
-        ASSERT_TRUE(change);
-        EXPECT_TRUE(loader.IsIdle());
-        EXPECT_EQ(change->all, drawn.empty());
-        for (const std::uint64_t id : change->dropped)
+        const auto change = loader.Start(scene.GetView(camera)).get();
+        EXPECT_EQ(change.all, drawn.empty());
+        EXPECT_EQ(change.geometry.size(), change.added.size());
+        for (const std::uint64_t id : change.dropped)
             EXPECT_EQ(drawn.erase(id), 1u);
-        for (const auto& tile : change->added) {
-            EXPECT_TRUE(tile.geometry);
-            EXPECT_TRUE(drawn.insert(tile.id).second);
-        }
+        for (const std::uint64_t id : change.added)
+            EXPECT_TRUE(drawn.insert(id).second);
     }
-
-    const auto meshes = quadtree->GetMeshes();
+    const auto meshes = scene.quadtree->GetMeshes();
     EXPECT_EQ(drawn.size(), meshes.size());
     for (const ChTileMesh* mesh : meshes)
         EXPECT_EQ(drawn.count(mesh->id), 1u);
 
     // Nothing changes while the camera stays, and everything when the settings do
-    loader.Start({scene.placement.ToPlanet(ChVector3d(0, 0, 100)), std::nullopt});
-    auto change = loader.Take(true);
-    EXPECT_TRUE(change->added.empty() && change->dropped.empty() && !change->all);
+    auto change = loader.Start(scene.GetView(ChVector3d(0, 0, 100))).get();
+    EXPECT_TRUE(change.added.empty() && change.dropped.empty() && !change.all);
     loader.Reset(ChTileLoaderVSG::Settings());
-    loader.Start({scene.placement.ToPlanet(ChVector3d(0, 0, 100)), std::nullopt});
-    change = loader.Take(true);
-    EXPECT_TRUE(change->all);
-    EXPECT_TRUE(change->dropped.empty());
-    EXPECT_EQ(change->added.size(), meshes.size());
+    change = loader.Start(scene.GetView(ChVector3d(0, 0, 100))).get();
+    EXPECT_TRUE(change.all && change.dropped.empty());
+    EXPECT_EQ(change.added.size(), meshes.size());
 }
 
 // Painters of one's own decide what a tile is drawn with, and what they throw reaches whoever takes the tiles.
@@ -156,37 +139,27 @@ TEST(PlanetVSG, LoadedTilesArePainted) {
         }
     };
     Scene scene;
-    auto quadtree = std::make_shared<ChPlanetQuadtree>(scene.surface, 10);
-    quadtree->SetMaxZoom(12);
-    ChTileLoaderVSG loader(quadtree, scene.placement);
+    ChTileLoaderVSG loader(scene.quadtree, scene.placement);
     auto painter = chrono_types::make_shared<Painter>();
     ChTileLoaderVSG::Settings settings;
     settings.painters = {painter};
-    const ChTileLoaderVSG::View view{scene.placement.ToPlanet(ChVector3d(0, 0, 100)), std::nullopt};
     loader.Reset(settings);
-    loader.Start(view);
-    const auto change = loader.Take(true);
+    const auto change = loader.Start(scene.GetView(ChVector3d(0, 0, 100))).get();
     size_t fine = 0;
-    for (const auto& tile : change->added) {
-        EXPECT_TRUE(tile.material == painter->fine || tile.material == settings.material);
+    for (const auto& tile : change.geometry) {
+        EXPECT_TRUE(tile.draw);
         fine += tile.material == painter->fine;
     }
     EXPECT_GT(fine, 0u);
-    EXPECT_LT(fine, change->added.size());
+    EXPECT_LT(fine, change.geometry.size());
 
     painter->fail = true;
     loader.Reset(settings);
-    loader.Start(view);
-    EXPECT_THROW(loader.Take(true), std::runtime_error);
+    EXPECT_THROW(loader.Start(scene.GetView(ChVector3d(0, 0, 100))).get(), std::runtime_error);
 }
 
 TEST(PlanetVSG, BackgroundThreadPassesErrorsOn) {
     BackgroundThread thread;
-    int done = 0;
-    thread.Start([] { throw std::runtime_error("expected"); });
-    EXPECT_THROW(thread.Finish(), std::runtime_error);
-    thread.Start([&] { done = 1; });
-    EXPECT_NO_THROW(thread.Finish());
-    EXPECT_EQ(done, 1);
-    EXPECT_FALSE(thread.IsBusy());
+    EXPECT_THROW(thread.Start([] { throw std::runtime_error("expected"); }).get(), std::runtime_error);
+    EXPECT_EQ(thread.Start([] { return 1; }).get(), 1);
 }

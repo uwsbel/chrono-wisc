@@ -11,17 +11,17 @@
 // =============================================================================
 // Authors: bgwitt
 // =============================================================================
+//
+// The depth of ruts in color.
+//
+// =============================================================================
 
 #ifndef CH_DEFORMATION_PAINTER_H
 #define CH_DEFORMATION_PAINTER_H
 
-#include <memory>
-
 #include "chrono/assets/ChColormap.h"
 
-#include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/filters/ChDeformationFilter.h"
-#include "chrono_planet/painters/ChMaterialVariants.h"
 #include "chrono_planet/painters/ChTilePainter.h"
 
 namespace chrono {
@@ -30,12 +30,12 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Colors the ground by how far a deformation filter has lowered it, like SCM's sinkage plot. Ruts a few centimeters
-/// deep are hard to see by shading alone; this makes them obvious. Other ground keeps its look.
+/// Colors the ground by how far a deformation filter has lowered it, like SCM's sinkage plot. Other ground keeps its look.
 class CH_PLANET_API ChDeformationPainter : public ChTilePainter {
   public:
     /// Ground lowered by `range` (m) or more gets the top color of the colormap.
-    explicit ChDeformationPainter(std::shared_ptr<const ChDeformationFilter> filter, double range = 0.05, ChColormap::Type colormap = ChColormap::Type::JET);
+    explicit ChDeformationPainter(std::shared_ptr<const ChDeformationFilter> filter, double range = 0.05, ChColormap::Type colormap = ChColormap::Type::JET)
+        : m_filter(std::move(filter)), m_range(range), m_colormap(colormap) {}
 
     virtual void Paint(const ChTileMesh& tile, ChTileLook& look) const override;
 
@@ -43,7 +43,6 @@ class CH_PLANET_API ChDeformationPainter : public ChTilePainter {
     std::shared_ptr<const ChDeformationFilter> m_filter;
     double m_range;
     ChColormap m_colormap;
-    ChMaterialVariants m_white;  ///< materials without their color, which goes to the vertices
 };
 
 /// @} planet_module

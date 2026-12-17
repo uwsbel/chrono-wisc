@@ -13,7 +13,6 @@
 // =============================================================================
 
 #include <atomic>
-#include <memory>
 
 #include "chrono_planet/filters/ChDynamicFilter.h"
 
@@ -21,21 +20,8 @@ namespace chrono {
 namespace planet {
 
 std::uint64_t ChDynamicFilter::NextVersion() {
-    static std::atomic<std::uint64_t> counter{0};
-    return ++counter;
-}
-
-std::vector<const ChDynamicFilter*> ChDynamicFilter::FindAll(const ChSurfaceFilter& filter) {
-    std::vector<const ChDynamicFilter*> found;
-    if (const auto* dynamic = dynamic_cast<const ChDynamicFilter*>(&filter))
-        found.push_back(dynamic);
-    std::vector<std::shared_ptr<ChSurfaceFilter>> children;
-    filter.GetChildren(children);
-    for (const auto& child : children) {
-        const auto inner = FindAll(*child);
-        found.insert(found.end(), inner.begin(), inner.end());
-    }
-    return found;
+    static std::atomic<std::uint64_t> version{0};
+    return ++version;
 }
 
 }  // namespace planet

@@ -343,7 +343,7 @@ size_t PlanetCRMTerrain::PublishToDeformation(planet::ChDeformationFilter& filte
     }
 
     // Each node's height changes by how much the soil's top moved over it since the seeding, bilinear between columns
-    std::vector<std::pair<ChVector2i, double>> nodes;
+    std::vector<planet::ChDeformationFilter::Node> nodes;
     nodes.reserve(m_base.size());
     size_t n = 0;
     for (int j = nj0; j <= nj1; ++j)
@@ -359,7 +359,7 @@ size_t PlanetCRMTerrain::PublishToDeformation(planet::ChDeformationFilter& filte
             const double dz = (1 - fu) * (1 - fv) * change(a, b) + fu * (1 - fv) * change(a + 1, b) + (1 - fu) * fv * change(a, b + 1) + fu * fv * change(a + 1, b + 1);
             nodes.push_back({ChVector2i(i, j), m_base[n] + dz});
         }
-    return filter.SetDeltas(nodes, tolerance);
+    return filter.SetNodes(nodes, tolerance);
 }
 
 }  // namespace vehicle

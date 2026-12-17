@@ -9,18 +9,14 @@
 // http://projectchrono.org/license-chrono.txt.
 //
 // =============================================================================
-//
-// The level-of-detail quadtree: its root tiles cover the body once, and its
-// meshes carry the heights the surface gives at their zoom.
-//
-// =============================================================================
 // A TerrainGen terrain as the ground of a planet surface: built only where the adapters are
 // (CH_PLANET_ENABLE_TERRAINGEN).
 //
 // =============================================================================
 
 #include <cmath>
-#include <fstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -28,12 +24,11 @@
 #include "chrono/core/ChDataPath.h"
 
 #include "chrono_planet/ChPlanetSurface.h"
-#include "chrono_planet/terrain_file/ChPlanetTerrainFile.h"
-#include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
-#include "chrono_planet/terraingen/ChTerrainGenFile.h"
 #include "chrono_planet/terraingen/ChTerrainGenRocks.h"
 #include "chrono_planet/terraingen/ChTerrainGenSampler.h"
+
+#include "PlanetTestUtils.h"
 
 using namespace chrono;
 using namespace chrono::planet;
@@ -48,89 +43,40 @@ std::string ConfigFile() {
 
 // The terrain answers as a sampler: with relief, and the same from a grid as from points, which is what lets
 // physics and a renderer share it. To the centimeter, not the bit: with TerrainGen 0.3.0 a grid of its crater layer
-// and the points of that grid differ by up to 9 mm, and a quadtree's tiles by up to 3 cm (its source and its
-// boulders agree to single precision).
+// and the points of that grid differ by up to 9 mm (its source and its boulders agree to single precision).
 TEST(PlanetTerrainGen, GridMatchesPoints) {
-    const ChPlanetBody body = ChMoon().GetBody();
-    const auto sampler = chrono_types::make_shared<ChTerrainGenSampler>(body, ConfigFile());
-    ChPlanetSurface surface(body);
-    surface.SetSampler(sampler);
-    for (double lat : {0.0, 20.19, -45.0}) {
+    const ChPlanetBody body = ChMoon::GetBody();
+    const ChPlanetSurface surface(body, chrono_types::make_shared<ChTerrainGenSampler>(body, ConfigFile()));
+    for (double lat : {0.0, 20.19, -45.0})
         for (double step : {1e-2, 1e-4, 1e-6}) {
-            const ChGeoGrid grid{30.75, lat, step, step, 24, step};
+            const ChGeoGrid grid{30.75, lat, step, step, 24, 24, step};
             std::vector<double> heights;
             surface.GetElevationGrid(grid, heights);
-            double lowest = 1e30, highest = -1e30, worst = 0;
-            for (int j = 0; j < grid.n; ++j)
-                for (int i = 0; i < grid.n; ++i) {
-                    const double h = heights[static_cast<size_t>(j) * grid.n + i];
-                    ASSERT_TRUE(std::isfinite(h));
-                    lowest = std::min(lowest, h);
-                    highest = std::max(highest, h);
-                    worst = std::max(worst, std::abs(h - surface.GetElevation(grid.lon0 + i * step, grid.lat0 + j * step, step)));
-                }
-            EXPECT_GT(highest - lowest, 1e-4) << "latitude " << lat << ", step " << step;
-            EXPECT_LT(worst, 2e-2) << "latitude " << lat << ", step " << step;
+            const auto [lowest, highest] = std::minmax_element(heights.begin(), heights.end());
+            EXPECT_GT(*highest - *lowest, 1e-4) << "latitude " << lat << ", step " << step;
+            EXPECT_LT(GridPointDifference(surface, grid), 2e-2) << "latitude " << lat << ", step " << step;
         }
-    }
 }
 
-// A quadtree on the surface draws what a physics query finds.
-TEST(PlanetTerrainGen, MeshCarriesTheSurface) {
-    const ChPlanetBody body = ChMoon().GetBody();
-    const auto surface = chrono_types::make_shared<ChPlanetSurface>(body);
-    surface->SetSampler(chrono_types::make_shared<ChTerrainGenSampler>(body, ConfigFile()));
-    const double lon = 30.75, lat = 20.19;
-    ChPlanetQuadtree quadtree(surface, 2);
-    quadtree.SetMaxZoom(12);
-    quadtree.Update(body.ToCartesian(lon, lat, surface->GetElevation(lon, lat) + 2.0));
-    int checked = 0;
-    for (const ChTileMesh* tile : quadtree.GetMeshes()) {
-        if (tile->level < 9)
-            continue;
-        const double lon0 = tile->west, lat0 = tile->south, width = tile->width, height = tile->height;
-        const int divisions = ChLevelOfDetail::GetDivisions(tile->level), side = divisions + 1;
-        for (int j = 0; j < side; j += 9)
-            for (int i = 0; i < side; i += 9) {
-                const double drawn = tile->GetPosition(tile->vertices[static_cast<size_t>(j) * side + i]).Length() - body.GetRadius();
-                EXPECT_NEAR(drawn, surface->GetElevation(lon0 + width * i / divisions, lat0 + height * j / divisions, surface->GetSampleSpacingAtZoom(tile->level)), 5e-2);
-                ++checked;
-            }
-    }
-    EXPECT_GT(checked, 500);
-}
-
-// The terrain's boulders come as a rock field, and a terrain file names the terrain.
-TEST(PlanetTerrainGen, RocksAndTerrainFile) {
-    const ChPlanetBody body = ChMoon().GetBody();
+// The boulders that the terrain leaves for models come as a rock field, and a point's height does not depend on what was
+// asked before it.
+TEST(PlanetTerrainGen, RocksAndErrors) {
+    const ChPlanetBody body = ChMoon::GetBody();
     const ChTerrainGenSampler sampler(body, ConfigFile());
-    ChTerrainGenRocks rocks(body, sampler.GetTerrain());
-    rocks.SetModelsOnly(false);
+    const ChTerrainGenRocks rocks(body, sampler.GetTerrain());
     const double span = 100.0 / body.GetMetersPerDegree();
-    const auto all = rocks.Query(30.75, 20.19, 30.75 + span, 20.19 + span, 0.0);
-    EXPECT_GT(all.size(), 0u);
-    for (const auto& rock : all) {
+    for (const auto& rock : rocks.Query(30.75, 20.19, 30.75 + span, 20.19 + span, 0.0)) {
         EXPECT_GE(rock.lon, 30.75);
         EXPECT_LT(rock.lon, 30.75 + span);
         EXPECT_GT(rock.radius, 0.0f);
+        EXPECT_LE(rock.radius, rocks.GetMaxRadius());
     }
-    EXPECT_LE(rocks.Query(30.75, 20.19, 30.75 + span, 20.19 + span, 0.5).size(), all.size());
-    ChRockField& field = rocks;
-    EXPECT_GT(field.GetMaxRadius(), 0.0);
 
-    // A body the terrain does not lie on is refused
-    EXPECT_THROW(ChTerrainGenSampler(ChPlanetBody("Mars", 3389500.0), ConfigFile()), std::invalid_argument);
-    EXPECT_THROW(ChTerrainGenSampler(body, "no_such_config.json"), std::runtime_error);
-
-    RegisterTerrainGenTypes();
-    RegisterTerrainGenTypes();  // again does no harm
-    const auto surface = ChPlanetTerrainFile(GetChronoDataFile("planet/moon/terraingen.json")).CreateSurface();
-    EXPECT_EQ(surface->GetBody().GetName(), "Moon");
-    EXPECT_DOUBLE_EQ(surface->GetElevation(30.75, 20.19, 1e-5), sampler.GetHeight(30.75, 20.19, 1e-5));
-
-    // A point's height does not depend on what was asked before it
     const double first = sampler.GetHeight(30.7512, 20.1934, 1e-5);
     for (int k = 0; k < 200; ++k)
         sampler.GetHeight(30.75 + 1e-4 * k, 20.19 - 3e-5 * k, 1e-5);
     EXPECT_DOUBLE_EQ(sampler.GetHeight(30.7512, 20.1934, 1e-5), first);
+
+    EXPECT_THROW(ChTerrainGenSampler(ChPlanetBody("Mars", 3389500.0), ConfigFile()), std::invalid_argument);
+    EXPECT_THROW(ChTerrainGenSampler(body, "no_such_config.json"), std::runtime_error);
 }

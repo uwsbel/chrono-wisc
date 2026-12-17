@@ -12,8 +12,7 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// Elevation samplers: anything that answers height above the reference sphere
-// at a longitude, latitude and level of detail.
+// Base class for sources of elevation data.
 //
 // =============================================================================
 
@@ -32,38 +31,30 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Base class for elevation samplers: heights in meters above the body's reference sphere.
-/// A source may cover only part of the planet; where it has no data it answers NaN (kNoData), and the surface
-/// consults its fallback there. Implementations must be safe to query from several threads at once.
-/// The GeoTIFF stack (ChGeoTiffStack) is the usual implementation; derive from this class to plug in
-/// other formats, analytic terrain, or test data.
+/// A source of heights, in meters above the body's reference sphere. ChGeoTiffStack reads them from rasters; derive
+/// from this class for other formats, analytic terrain or test data. It is queried from several threads at once.
 class CH_PLANET_API ChElevationSampler {
   public:
-    /// The height of a point the source has no data for: NaN. Test for it with std::isnan.
+    /// The height where a source has no data: NaN. Test for it with std::isnan.
     static constexpr double kNoData = std::numeric_limits<double>::quiet_NaN();
 
-    virtual ~ChElevationSampler();
+    virtual ~ChElevationSampler() {}
 
-    /// Height (m) at a longitude and latitude (degrees), as sampled every `spacing_deg` (an angle on the body, in
-    /// degrees): a source that holds the ground at several resolutions answers with the one that suits, and one
-    /// that does not ignores it. Zero or less asks for the finest it has. Return kNoData where the source has no data.
-    /// A sampler knows nothing of quadtree levels: the same spacing gives the same height to physics and to a
-    /// renderer, whatever asked.
-    virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const = 0;
+    /// Set `heights`, which has one element per sample of the grid, as sampled every grid.spacing degrees, and to kNoData
+    /// where there is no data. Longitudes lie in [-180, 180).
+    virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const = 0;
 
-    /// Heights over a grid (n x n, row-major) sampled at grid.spacing, kNoData where the source has no data. The grid's
-    /// longitudes are not wrapped. The default calls GetHeight per sample; override it when grid evaluation is cheaper.
-    virtual void GetHeightGrid(const ChGeoGrid& grid, std::vector<double>& heights) const;
-
-    /// How fine the source's ground is at a longitude and latitude (degrees): the spacing of samples that would hold
-    /// all it shows there, an angle in degrees, whatever spacing it is then asked at. Relief layers given the source
-    /// (ChCraterLayer, ChBaseReliefLayer) add only what is too small for it to show. Infinite where the source has no
-    /// data or makes no claim, and everywhere by default: the layers then add all they have.
+    /// The spacing of samples (degrees) that would show all the source knows of the ground at a point. Craters large
+    /// enough to show at that spacing are left to the source (see ChCraterLayer). Infinite by default, and where there is
+    /// no data: every crater is then added.
     virtual double GetResolution(double lon_deg, double lat_deg) const { return std::numeric_limits<double>::infinity(); }
 
-    /// GetResolution over a grid (n x n, row-major). The default calls it per sample; override it when grid evaluation
-    /// is cheaper.
-    virtual void GetResolutionGrid(const ChGeoGrid& grid, std::vector<double>& resolutions) const;
+    /// Height (m) of one point, as GetHeightGrid.
+    double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const {
+        std::vector<double> height(1);
+        GetHeightGrid(ChGeoGrid::Point(lon_deg, lat_deg, spacing_deg), height);
+        return height[0];
+    }
 };
 
 /// @} planet_module

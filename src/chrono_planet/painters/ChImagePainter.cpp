@@ -22,33 +22,29 @@
 namespace chrono {
 namespace planet {
 
-ChImagePainter::ChImagePainter(const ChGroundImage& image)
-    : m_image(image), m_materials([file = image.file](ChVisualMaterial& material) {
-          material.SetDiffuseColor(ChColor(1.0f, 1.0f, 1.0f));
-          material.SetKdTexture(file);
-      }) {
-    if (!std::filesystem::exists(image.file))
-        throw std::runtime_error("ChImagePainter: no image file " + image.file);
+ChImagePainter::ChImagePainter(const std::string& file, const ChGeoRegion& region) : m_region(region), m_material(chrono_types::make_shared<ChVisualMaterial>()) {
+    if (!std::filesystem::exists(file))
+        throw std::runtime_error("ChImagePainter: no image file " + file);
+    m_material->SetDiffuseColor(ChColor(1.0f, 1.0f, 1.0f));
+    m_material->SetRoughness(1.0f);
+    m_material->SetMetallic(0.0f);
+    m_material->SetKdTexture(file);
 }
 
 void ChImagePainter::Paint(const ChTileMesh& tile, ChTileLook& look) const {
-    // An image right round the body continues across its sides; another ends just inside them
-    const double side = m_image.max_lon - m_image.min_lon >= 360.0 ? 0.0 : 0.001;
-    // A tile's longitudes run on past 180 degrees; the image's may be a turn away
-    const double turn = 360.0 * std::round((0.5 * (m_image.min_lon + m_image.max_lon) - tile.west - 0.5 * tile.width) / 360.0);
-    std::vector<ChVector2d> uvs;
-    uvs.reserve(tile.vertices.size());
-    bool reached = false;
-    for (const ChTileVertex& vertex : tile.vertices) {
-        const ChVector2d at = tile.GetLonLat(vertex) + ChVector2d(turn, 0);
-        reached = reached || m_image.Contains(at.x(), at.y());
-        uvs.push_back(ChVector2d(std::clamp((at.x() - m_image.min_lon) / (m_image.max_lon - m_image.min_lon), side, 1.0 - side),
-                                 std::clamp((at.y() - m_image.min_lat) / (m_image.max_lat - m_image.min_lat), 0.001, 0.999)));
-    }
-    if (!reached)
+    const double width = m_region.max_lon - m_region.min_lon, height = m_region.max_lat - m_region.min_lat;
+    // The rectangle may be a turn away from the tile's longitudes
+    const double west = m_region.min_lon - 360.0 * std::round((m_region.min_lon + 0.5 * width - tile.west - 0.5 * tile.width) / 360.0);
+    if (tile.west > west + width || tile.west + tile.width < west || tile.south > m_region.max_lat || tile.south + tile.height < m_region.min_lat)
         return;
-    look.uvs = std::move(uvs);
-    look.material = m_materials.Get(look.material);
+    // An image right round the body continues across its sides; another ends just inside them
+    const double side = width >= 360.0 ? 0.0 : 0.001;
+    look.uvs.clear();
+    for (const ChTileVertex& vertex : tile.vertices) {
+        const ChVector2d at = tile.GetLonLat(vertex);
+        look.uvs.push_back(ChVector2d(std::clamp((at.x() - west) / width, side, 1.0 - side), std::clamp((at.y() - m_region.min_lat) / height, 0.001, 0.999)));
+    }
+    look.material = m_material;
 }
 
 }  // namespace planet

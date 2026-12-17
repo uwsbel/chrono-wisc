@@ -25,8 +25,7 @@
 // is planned from the terrain at the start, and the path around the rover is
 // replanned live along it (PlanetHazardAvoidance). The run ends at the goal.
 //
-// Command line: GeoTIFF paths form the DEM stack; with none, the best Moon DEM
-// resources installed are used (CreateSiteSurface in PlanetDemoSetup.h). Flags: --lambert renders with a
+// Flags: --lambert renders with a
 // Lambertian material instead of Hapke, --save writes the camera images to the
 // demo output directory (the driven path and planned route are always written
 // there), --no-window skips the camera windows, --time <s> sets the simulated duration, --no-rocks skips the
@@ -38,8 +37,10 @@
 // --cpu-raycast forces SCM's CPU ray casting in a build with the SCM GPU backend, --dust has the wheels throw
 // up the soil they loosen as a ChDustField the cameras draw (Vulkan RT only). At VIPER's walking pace the
 // grains barely leave the ground, as they would on the Moon; demo_PLANET_DustRoosterTail shows a faster wheel.
-// A JSON terrain file in their place takes the demo to the site it describes:
-// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
+// --site mons_mouton takes the demo to a mountain near the Moon's
+// south pole, in place of the Apollo 17 landing site. The elevation models are
+// downloaded the first time, except two of some 500 MB, which are used if they
+// are in the data directory (see data/planet/moon/README.md).
 //
 // =============================================================================
 
@@ -71,7 +72,7 @@
 #include "chrono_planet/filters/ChDeformationFilter.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
-#include "chrono_planet/lod/ChDistanceLod.h"
+#include "chrono_planet/lod/ChScreenSpaceLod.h"
 
 #include "chrono_vehicle/ChConfigVehicle.h"
 #include "chrono_vehicle/terrain/PlanetSCMTerrain.h"
@@ -95,17 +96,15 @@ using namespace chrono::sensor;
 // Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
-// Quadtree root tile size (deg), ring half-width (tiles), and the range of terrain given to the sensors (m).
+// Range of terrain given to the sensors (m).
 // The sensors upload every triangle in range each time the scene changes, so the range bounds that cost.
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 4;
 const double terrain_range = 1500.0;
 
 // Terrain detail next to the rover. Below the NAC DTM's 5 m, the ground's relief is the Moon preset's
-// roughness, down to about 3 cm wavelengths. max_zoom 19 gives 1.5 cm cells, which show it, and a split distance of
-// 2 (in tile widths, ChDistanceLod) lets the cameras, 2 to 5 m from the ground, reach it.
+// roughness, down to about 3 cm wavelengths. max_zoom 19 gives 1.5 cm cells, which show it, and 10 pixels from
+// vertex to vertex (ChScreenSpaceLod) let the cameras, 2 to 5 m from the ground, reach it.
 const int max_zoom = 19;
-const double split_distance = 2.0;
+const double max_pixels = 10;
 // Split tiles ease in over this long (s, ChPlanetVisualMesh::SetMorphTime). At a walking pace the tiles around
 // the cameras split every few seconds, and a long ease leaves them part way to their coarser parent's shape
 // much of the time.
@@ -221,7 +220,7 @@ int main(int argc, char* argv[]) {
     double sun_elevation_deg = default_sun_elevation;
     bool cpu_raycast = false;
     bool use_dust = false;
-    std::vector<ChGeoTiffSource> dems;
+    DemoSite place = GetDetailedDemoSite();
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--lambert"))
             hapke = false;
@@ -249,8 +248,8 @@ int main(int argc, char* argv[]) {
             lights = true;
         else if (!std::strcmp(argv[i], "--sunset"))
             sunset = lights = true;
-        else
-            dems.push_back({argv[i]});
+        else if (!std::strcmp(argv[i], "--site") && i + 1 < argc)
+            place = GetDetailedDemoSite(argv[++i]);
     }
     const ChVector2d goal(goal_distance, 0.0);
     std::cout << "Material: " << (hapke ? "Hapke" : "Lambertian") << ", " << end_time << " s, goal " << goal_distance
@@ -275,10 +274,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Surface and site frame, one surface for physics and rendering so the wheels ride the rendered ground
-    auto surface = CreateSiteSurface(dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const DemoSite place = GetDemoSite(dems);
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
     ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
@@ -286,8 +282,8 @@ int main(int argc, char* argv[]) {
     // undeformed surface; the view adds the ruts it publishes, and the quadtree rebuilds the tiles they touch.
     auto deformation = chrono_types::make_shared<ChDeformationFilter>(site, scm_delta);
     auto drawn_surface = surface->CreateView(deformation);
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(drawn_surface, view_range_tiles);
-    world->SetLodCriterion(chrono_types::make_shared<ChDistanceLod>(split_distance));
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(drawn_surface);
+    world->SetLodCriterion(chrono_types::make_shared<ChScreenSpaceLod>(max_pixels));
     world->SetMaxZoom(max_zoom);
 
     // Multibody system
@@ -377,7 +373,7 @@ int main(int argc, char* argv[]) {
     visual_terrain.SetMaterial(CreateRegolithMaterial(hapke, regolith_albedo));
     const ChColor compacted_albedo(regolith_albedo.R * compacted_darkening, regolith_albedo.G * compacted_darkening,
                                    regolith_albedo.B * compacted_darkening);
-    visual_terrain.SetCompaction(deformation, CreateRegolithMaterial(hapke, compacted_albedo), compacted_depth);
+    visual_terrain.SetCompaction(deformation, {{compacted_depth, CreateRegolithMaterial(hapke, compacted_albedo)}});
     visual_terrain.SetMaxDistance(terrain_range);
     visual_terrain.SetMorphTime(morph_time);
     visual_terrain.Update(chassis->GetPos(), 0.0);

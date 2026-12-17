@@ -19,7 +19,6 @@
 #ifndef CH_SCREEN_SPACE_LOD_H
 #define CH_SCREEN_SPACE_LOD_H
 
-#include "chrono_planet/ChApiPlanet.h"
 #include "chrono_planet/lod/ChLodCriterion.h"
 
 namespace chrono {
@@ -28,29 +27,17 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Split by size on screen: a tile splits when the distance between its vertices, seen from the viewpoint, would
-/// cover more than `max_pixels` pixels of the view the quadtree is drawn in (ChPlanetQuadtree::SetViewport), and
-/// merges back when that falls under `max_pixels / merge_ratio`. The drawn detail is then the same at every distance,
-/// and holds when the view changes size or zoom.
-///
-/// This is the quadtree's default, at 7 pixels. Keep to 10 or fewer: close to the ground, in the quadtree's default view
-/// of 1080 pixels and 45 degrees, 10 is the detail of ChDistanceLod at two tile widths, the least at which tiles of
-/// different levels meet without a seam (ChPlanetQuadtree::GetMorphRange). The number of tiles goes up as the pixels
-/// go down, by about half from 10 to 7 and as much again to 5.
+/// Split a tile when the distance between its vertices would cover more than so many pixels of the view. The detail drawn
+/// is then the same at every distance, and when the view changes size or zoom. Keep to 10 pixels or fewer, for tiles of
+/// different levels to meet without a seam; the number of tiles goes up by about half from 10 to 7, and again to 5.
 class CH_PLANET_API ChScreenSpaceLod : public ChLodCriterion {
   public:
-    /// Throws std::invalid_argument if max_pixels is not positive or merge_ratio is under 1.
-    explicit ChScreenSpaceLod(double max_pixels = 7, double merge_ratio = 1.1);
+    explicit ChScreenSpaceLod(double max_pixels = 7) : m_max_pixels(max_pixels) {}
 
-    /// Pixels covered by the distance between the tile's vertices, seen from the viewpoint.
-    double GetPixels(const ChLodTile& tile) const;
-
-    virtual bool ShouldSplit(const ChLodTile& tile) const override;
-    virtual bool ShouldMerge(const ChLodTile& tile) const override;
-    virtual double GetSplitDistance(const ChLodTile& tile) const override;
+    virtual double GetSplitDistance(const ChLodTile& tile) const override { return tile.pixels_per_radian * tile.spacing / m_max_pixels; }
 
   private:
-    double m_max_pixels, m_merge_ratio;
+    double m_max_pixels;
 };
 
 /// @} planet_module

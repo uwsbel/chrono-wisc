@@ -12,23 +12,18 @@
 // Authors: bgwitt
 // =============================================================================
 //
-// Procedural boulder field with a Golombek-Rapp size-frequency distribution.
+// Procedural boulders.
 //
 // =============================================================================
 
 #ifndef CH_ROCK_LAYER_H
 #define CH_ROCK_LAYER_H
 
-#include <cstdint>
-#include <memory>
 #include <vector>
 
-#include "chrono/core/ChQuaternion.h"
-
 #include "chrono_planet/ChPlanetBody.h"
+#include "chrono_planet/filters/ChSurfaceFilter.h"
 #include "chrono_planet/procedural/ChRockField.h"
-#include "chrono_planet/procedural/ChReliefLayer.h"
-#include "chrono_planet/procedural/ChSizeFrequency.h"
 
 namespace chrono {
 namespace planet {
@@ -36,78 +31,43 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Boulders scattered over the body, a pure function of longitude and latitude.
-/// Rock counts follow the Golombek and Rapp (1997) model, where the cumulative fractional area
-/// covered by rocks of diameter D or larger is F(D) = k exp(-q(k) D), with q(k) = qa + qb / k.
-/// Rocks are binned into size classes (one per octave of diameter). As a relief layer, each rock
-/// contributes the shallow bed of regolith it sits in; the rocks themselves are separate bodies or
-/// meshes that callers place with Query(), GetOrientation() and GetCenterRise().
-///
-/// Rock abundance can vary from place to place (coverage_spread): k then rises and falls in patches about its
-/// given value, and each patch has the sizes of its own k, so a rocky patch holds the larger rocks too.
+/// Boulders scattered over the body, in the numbers of Golombek and Rapp (1997): rocks of diameter D or larger cover
+/// F(D) = k exp(-q(k) D) of the ground, with q(k) = qa + qb / k. As a filter it adds the mound of regolith each
+/// rock sits in; the rocks themselves come from Query, and ChRockBodies makes bodies of them.
 ///
 /// The default parameters describe no rocks (k = 0).
-class CH_PLANET_API ChRockLayer : public ChReliefLayer, public ChRockField {
+class CH_PLANET_API ChRockLayer : public ChSurfaceFilter, public ChRockField {
   public:
     struct Params {
-        double coverage = 0;  ///< k, the cumulative fractional area covered by rocks (e.g. 0.02)
-        double qa = 1.79;     ///< Golombek-Rapp q(k) = qa + qb / k, per meter of diameter
-        double qb = 0.152;    ///< Golombek-Rapp q(k) = qa + qb / k, per meter of diameter
-        /// How many rocks of each size lie on the ground, in place of `coverage`, which must then be 0. Each class has the
-        /// number the distribution gives for its range of diameters, as far as one rock to a cell of three diameters goes.
-        std::shared_ptr<const ChSizeFrequency> distribution;
-        /// Class diameter bin edges (m), strictly increasing; one class per bin.
+        double coverage = 0;  ///< k, the share of the ground covered by rocks (e.g. 0.02), under 0.5
+        double qa = 1.79;     ///< q(k) = qa + qb / k, per meter of diameter
+        double qb = 0.152;
+        /// Edges (m) of the size classes' diameters, strictly increasing.
         std::vector<double> bin_edges_m = {0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0};
-        /// Patchiness. k varies from coverage / coverage_spread to coverage * coverage_spread, in patches about
-        /// patch_size (m) wide. 1, the default, is the same k everywhere. k is held under 0.5. With a distribution, its
-        /// numbers vary by that factor.
+        /// Patchiness: k varies from coverage / coverage_spread to coverage * coverage_spread, in patches some
+        /// patch_size (m) wide. 1: the same everywhere.
         double coverage_spread = 1;
         double patch_size = 200;
-        /// The bed of regolith a rock sits in, which is the relief this layer adds: a mound `bed_rise` of the rock's
-        /// radius tall, at most `bed_max_rise` (m), reaching out to `bed_radius` radii (1 to 1.5) from its center.
-        double bed_rise = 0.12;
-        double bed_radius = 1.45;
-        double bed_max_rise = 0.30;
-        /// Least depth (m) a rock is buried to, so that ground dipping between samples shows no daylight under it.
-        double min_bury = 0.10;
-        /// Largest lean of a rock off vertical (rad). Most lean much less.
-        double max_tilt = 0.60;
-        int seed = 0;  ///< varies the realization; 0 reproduces the reference field
+        int seed = 0;  ///< varies the realization
     };
 
-    /// Construct the layer for a body. Throws std::invalid_argument on inconsistent parameters.
+    /// Throws std::invalid_argument on inconsistent parameters.
     ChRockLayer(const ChPlanetBody& body, const Params& params);
     ~ChRockLayer();
 
-    const Params& GetParams() const;
-
-    /// Number of size classes.
-    int GetNumClasses() const;
-    /// Largest diameter (m) of a class, 0 outside the range.
-    double GetClassDiameter(int size_class) const;
-    /// Largest radius (m) any rock can have.
-    virtual double GetMaxRadius() const override;
-    /// The cumulative fractional area k at a point. The same everywhere unless coverage_spread is over 1, and 0 with a
-    /// distribution.
-    double GetCoverage(double lon_deg, double lat_deg) const;
-
-    /// Rocks with radius >= min_radius (m) whose centers lie in a longitude/latitude rectangle (degrees),
-    /// half-open on the max edges so adjacent queries neither repeat nor drop a rock.
     virtual std::vector<ChRockInstance> Query(double min_lon, double min_lat, double max_lon, double max_lat, double min_radius) const override;
+    virtual double GetMaxRadius() const override;
 
-    /// Height of the rock mesh origin above the ground once buried, for a mesh whose lowest point is
-    /// `bottom_extent` below its origin and whose height is `total_height` (both m, after orientation).
-    /// The rock is buried by its own share of its height, and at least Params::min_bury.
-    virtual double GetCenterRise(const ChRockInstance& rock, double bottom_extent, double total_height) const override;
-
-    /// Relief (m) of the rock beds at a point.
-    virtual double GetHeight(double lon_deg, double lat_deg, double spacing_deg) const override;
-    virtual void AddToGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
-
-    struct Model;
+    virtual void ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights) const override;
 
   private:
-    std::unique_ptr<const Model> m_model;
+    struct SizeClass;
+    size_t GetCoverageLevel(const ChVector3d& direction) const;
+    bool MakeRock(int size_class, int face, int column, int row, ChRockInstance& rock) const;
+
+    Params m_params;
+    double m_radius;  // of the body
+    std::vector<SizeClass> m_classes;
 };
 
 /// @} planet_module

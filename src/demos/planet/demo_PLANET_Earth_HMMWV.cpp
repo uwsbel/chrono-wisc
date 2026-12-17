@@ -13,22 +13,18 @@
 // =============================================================================
 //
 // An HMMWV at the Mars Desert Research Station near Hanksville, Utah. The
-// ground is real: the USGS 3DEP elevation model of the site (about
-// 10 m per pixel, 11 km across, downloaded the first time) under a NAIP aerial image of the same
-// ground, with procedural relief, stones and roughness finer than the model
-// holds, as the terrain file data/planet/earth/mdrs.json describes it. The vehicle drives under Earth
-// gravity on a PlanetTerrain collision patch that follows it, and the same
-// surface is drawn by the ChPlanetVisualizationVSG plugin as quadtree tiles
-// around the chase camera, out to the horizon.
+// ground is real: the USGS 3DEP elevation model of the site (about 10 m per
+// pixel, 11 km across, downloaded the first time) under a NAIP aerial image of
+// the same ground, with procedural relief, stones and roughness finer than the
+// model holds. The vehicle drives under Earth gravity on a PlanetTerrain
+// collision patch that follows it, and the ChPlanetVisualizationVSG plugin draws
+// the same surface around the chase camera, out to the horizon.
 //
 // By default the vehicle drives itself: steady throttle and a slow weave. With
 // --keyboard it is driven by hand (W/S throttle, A/D steering, X brake).
 //
-// Command line: one JSON terrain file (see ChPlanetTerrainFile.h), or raster
-// paths (any GDAL elevation raster) to drive somewhere else; the vehicle then
-// starts at the middle of the first raster given, or at the station for a
-// terrain file. Flags: --keyboard, --no-rocks, and --procedural for the Earth
-// preset's own rolling country in place of the site.
+// Flags: --keyboard, --no-rocks, and --procedural for the Earth preset's own
+// rolling country in place of the site.
 //
 // =============================================================================
 
@@ -48,7 +44,6 @@
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/earth/ChEarth.h"
 
-#include "PlanetDemoSetup.h"
 #include "chrono_planet/visualization/ChPlanetVisualizationVSG.h"
 
 #include "chrono_vehicle/driver/ChInteractiveDriver.h"
@@ -66,10 +61,6 @@ const double site_lon = -110.7919;
 const double site_lat = 38.4064;
 const int zoom = 15;
 
-// Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 10;
-
 // Physics
 const double step_size = 1e-3;
 const double render_step_size = 1.0 / 50;
@@ -86,38 +77,27 @@ const double rock_spawn_radius = 60.0;
 int main(int argc, char* argv[]) {
     std::cout << "Copyright (c) 2026 projectchrono.org\nChrono version: " << CHRONO_VERSION << std::endl;
 
-    // Command line: flags, then GeoTIFF paths.
     bool use_rocks = true;
     bool keyboard = false;
-    bool procedural = false;
-    const double gravity = ChEarth::kGravity;
-    std::vector<ChGeoTiffSource> dems;
+    bool desert = true;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--no-rocks"))
             use_rocks = false;
         else if (!std::strcmp(argv[i], "--keyboard"))
             keyboard = true;
         else if (!std::strcmp(argv[i], "--procedural"))
-            procedural = true;
-        else {
-            dems.push_back({argv[i]});
-        }
+            desert = false;
     }
 
     // Surface, site frame and quadtree world
     // One surface for physics and rendering, so the wheels ride the drawn ground.
-    // The station's terrain file unless something else was asked for
-    const ChEarth earth;
-    if (dems.empty() && !procedural)
-        dems.push_back({GetChronoDataFile("planet/earth/mdrs.json")});
-    const bool desert = !dems.empty();
-    auto surface = CreatePresetSurface(earth, dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
+    auto surface = desert ? ChEarth::CreateSurface({ChEarth::MdrsDem()}, zoom) : ChEarth::CreateSurface({}, zoom);
+    if (desert)
+        surface->SetNoDataElevation(1389);  // beyond the model's edge, level ground at its mean height
     ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
 
     // Ground height in the site frame, from the surface itself (exact anywhere, no patch needed)
     auto height_at = [&](double x, double y) {
@@ -152,7 +132,7 @@ int main(int argc, char* argv[]) {
     hmmwv.SetTireVisualizationType(VisualizationType::MESH);
 
     ChSystem* sys = hmmwv.GetSystem();
-    sys->SetGravitationalAcceleration(ChVector3d(0, 0, -gravity));
+    sys->SetGravitationalAcceleration(ChVector3d(0, 0, -ChEarth::kGravity));
     sys->SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
     sys->GetSolver()->AsIterative()->SetMaxIterations(150);
     sys->SetNumThreads(1, 1, 4);
@@ -175,7 +155,7 @@ int main(int argc, char* argv[]) {
 
     // Boulder field, seeded around the site before the vehicle moves
     ChRockBodies boulders(sys, surface, site, ground_mat, rock_min_radius);
-    boulders.SetColor(desert ? ChColor(0.70f, 0.57f, 0.48f) : ChColor(0.68f, 0.65f, 0.60f));
+    boulders.GetVisualMaterial()->SetDiffuseColor(desert ? ChColor(0.70f, 0.57f, 0.48f) : ChColor(0.68f, 0.65f, 0.60f));
     if (use_rocks)
         boulders.Update(vehicle.GetPos(), rock_spawn_radius);
     std::cout << "Boulders around the site: " << boulders.GetNumRocks() << std::endl;
@@ -204,9 +184,8 @@ int main(int argc, char* argv[]) {
         detail.patch_strength = 0.8;
         vis_planet->SetGroundDetail(detail);
     }
-    // The aerial image a terrain file names, draped over the ground it covers
-    if (IsTerrainFile(dems))
-        vis_planet->SetGroundImage(ChPlanetTerrainFile(dems[0].path).GetGroundImage());
+    if (desert)
+        vis_planet->AddPainter(ChEarth::CreateMdrsPainter());
 
     auto vis = chrono_types::make_shared<ChWheeledVehicleVisualSystemVSG>();
     vis->SetWindowTitle(desert ? "HMMWV at the Mars Desert Research Station, Utah" : "HMMWV on Earth");

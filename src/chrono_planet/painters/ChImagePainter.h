@@ -11,13 +11,17 @@
 // =============================================================================
 // Authors: bgwitt
 // =============================================================================
+//
+// An image draped over the ground.
+//
+// =============================================================================
 
 #ifndef CH_IMAGE_PAINTER_H
 #define CH_IMAGE_PAINTER_H
 
-#include "chrono_planet/ChApiPlanet.h"
-#include "chrono_planet/ChGroundImage.h"
-#include "chrono_planet/painters/ChMaterialVariants.h"
+#include <string>
+
+#include "chrono_planet/ChGeoGrid.h"
 #include "chrono_planet/painters/ChTilePainter.h"
 
 namespace chrono {
@@ -26,19 +30,18 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// Drapes an image over the ground. Tiles that reach into its rectangle are drawn with it in place of the material's
-/// color, the others as before. The image is stretched over its whole rectangle, so its detail is the rectangle's width
-/// over its pixels: enough from a distance, soft under the wheels. Of several, the last to reach a tile is drawn.
+/// Drapes an image of the ground from above (JPEG or PNG) over a longitude/latitude rectangle, north up. Tiles that reach
+/// into it are drawn with the image in place of the terrain's material, the others as before.
 class CH_PLANET_API ChImagePainter : public ChTilePainter {
   public:
     /// Throws std::runtime_error if there is no such file.
-    explicit ChImagePainter(const ChGroundImage& image);
+    ChImagePainter(const std::string& file, const ChGeoRegion& region);
 
     virtual void Paint(const ChTileMesh& tile, ChTileLook& look) const override;
 
   private:
-    ChGroundImage m_image;
-    ChMaterialVariants m_materials;  ///< with the image on them
+    ChGeoRegion m_region;
+    std::shared_ptr<ChVisualMaterial> m_material;
 };
 
 /// @} planet_module

@@ -14,20 +14,14 @@
 //
 // Headless demonstration of the planetary terrain models: a rigid body settles
 // on a PlanetTerrain patch that follows it, then a wheel sinks into a
-// PlanetSCMTerrain, on the Moon preset of the Planet module. With no DEM paths
-// given the surface is the Moon's procedural relief alone, so the demo needs no
-// data files; pass GeoTIFF paths on the command line to run over a real
-// elevation model.
+// PlanetSCMTerrain, on the procedural relief of the Planet module's Moon, which
+// needs no data files.
 //
 // =============================================================================
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <vector>
-#include <chrono>
-#include <optional>
-#include <thread>
 
 #include "chrono/utils/ChOpenMP.h"
 #include "chrono/physics/ChBodyEasy.h"
@@ -55,18 +49,7 @@ const double step_size = 1e-3;
 int main(int argc, char* argv[]) {
     std::cout << "Copyright (c) 2026 projectchrono.org\nChrono version: " << CHRONO_VERSION << std::endl;
 
-    // DEM stack from the command line: each argument is a GeoTIFF serving all zooms.
-    std::vector<ChGeoTiffSource> dems;
-    for (int i = 1; i < argc; ++i)
-        dems.push_back({argv[i]});
-
-    std::shared_ptr<ChPlanetSurface> surface;
-    try {
-        surface = ChMoon().CreateSurface(dems, zoom);
-    } catch (const std::exception& e) {
-        std::cerr << e.what() << std::endl;
-        return 1;
-    }
+    auto surface = ChMoon::CreateSurface({}, zoom);
     const ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 

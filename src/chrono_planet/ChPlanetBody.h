@@ -32,34 +32,17 @@ namespace planet {
 /// @addtogroup planet_module
 /// @{
 
-/// A planetary body modeled as a sphere.
-/// Every elevation in the module is a height above the reference sphere of radius GetRadius(), and
-/// every longitude and latitude is on that sphere. Bodies with a noticeable flattening (Earth, Mars)
-/// are approximated by their mean radius.
-///
-/// The body carries no terrain. Build a ChPlanetSurface on it and add elevation data and relief
-/// layers there. Ready-made bodies live under chrono_planet/planets (for example planets/moon).
+/// A planetary body modeled as a sphere of its mean radius. Every elevation in the module is a height above that sphere,
+/// and every longitude and latitude is on it.
 class CH_PLANET_API ChPlanetBody {
   public:
-    /// Construct a body with the given name and reference radius (meters).
-    /// Throws std::invalid_argument if the radius is not positive.
+    /// A body of the given radius (m) and surface gravity (m/s^2). Throws std::invalid_argument if the radius is not
+    /// positive.
     ChPlanetBody(const std::string& name, double radius, double surface_gravity = 0);
 
-    const std::string& GetName() const { return m_name; }  ///< body name
+    const std::string& GetName() const { return m_name; }
     double GetRadius() const { return m_radius; }            ///< reference sphere radius (m)
-
-    /// Set the surface gravitational acceleration (m/s^2, positive). Default: 0.
-    /// The module does not apply it; demos and user code read it to configure a ChSystem.
-    void SetSurfaceGravity(double g) { m_gravity = g; }
-    double GetSurfaceGravity() const { return m_gravity; }  ///< surface gravity (m/s^2)
-
-    /// Set the geographic coordinate system that projected DEMs are transformed into.
-    /// Accepts anything OGRSpatialReference::SetFromUserInput does: WKT, a PROJ string, or an
-    /// authority code such as "IAU_2015:30100" where the installed PROJ database provides one.
-    /// If a projected system is given, its geographic base is used.
-    /// Default (empty): a sphere of GetRadius() named after the body, which suits most planetary DEMs.
-    void SetGeographicSRS(const std::string& srs) { m_srs = srs; }
-    const std::string& GetGeographicSRS() const { return m_srs; }  ///< user SRS, empty for the default sphere
+    double GetSurfaceGravity() const { return m_gravity; }  ///< surface gravity (m/s^2), for a ChSystem. The module does not apply it
 
     /// Ground distance of one degree along a meridian (m).
     double GetMetersPerDegree() const;
@@ -72,7 +55,6 @@ class CH_PLANET_API ChPlanetBody {
     std::string m_name;
     double m_radius;
     double m_gravity;
-    std::string m_srs;
 };
 
 /// @} planet_module

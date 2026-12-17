@@ -22,16 +22,12 @@
 // visual shapes the camera renders with the Hapke BRDF. The rover rides a rigid
 // PlanetTerrain collision patch among procedural boulders.
 //
-// Command line: GeoTIFF paths form the DEM stack; with none, the Moon
-// preset's global low resolution and Apollo 17 models are used, downloaded the
-// first time, plus the 64 px/deg global model if it is in the data directory
-// (see data/planet/moon/README.md), which gives the descent far
-// more relief above the landing-site DEM. Flags: --lambert renders with a
-// Lambertian material instead of Hapke, --save writes the camera images to the
-// demo output directory, --no-window skips the camera window, --no-rocks skips
-// the boulder field.
-// A JSON terrain file in their place takes the demo to the site it describes:
-// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
+// Flags: --lambert renders with a Lambertian material instead of Hapke, --save
+// writes the camera images to the demo output directory, --no-window skips the
+// camera window, --no-rocks skips the boulder field. --site mons_mouton takes
+// the demo to a mountain near the Moon's south pole, in place of the Apollo 17 landing site. The elevation models are
+// downloaded the first time, except two of some 500 MB, which are used if they
+// are in the data directory (see data/planet/moon/README.md).
 //
 // =============================================================================
 
@@ -55,7 +51,6 @@
 #include "chrono_planet/ChSiteFrame.h"
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/moon/ChMoon.h"
-#include "chrono_planet/lod/ChDistanceLod.h"
 
 #include "chrono_vehicle/terrain/PlanetTerrain.h"
 
@@ -76,23 +71,6 @@ using namespace chrono::viper;
 // Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
-// Quadtree root tile size (deg) and ring half-width (tiles). From the start altitude the camera sees a cap of
-// the Moon about 75 degrees in radius, so the ring must reach that far.
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 6;
-
-// The quadtree splits a tile once the camera is within this many tile widths of it
-// (ChDistanceLod). At the default of 1, suited to a rover's view, a tile's cells are about 1/64 radian apart
-// as seen from the camera, some 19 pixels in this camera. For the fly-in the split distance is fly_split,
-// about 3 pixel cells, tapering back to 1 as the camera comes down from taper_start_height to taper_end_height.
-// Coarse tiles have fewer cells, so from orbit it also grows with the camera's height (height /
-// split_scale_height, up to max_split_distance): the default would leave the disk a polyhedron of 8 degree
-// facets.
-const double fly_split = 6.0;
-const double taper_start_height = 2000.0;  // m
-const double taper_end_height = 20.0;      // m
-const double split_scale_height = 5.0e4;   // m
-const double max_split_distance = 25.0;
 // However far the camera, tiles in view are split to at least this zoom: 1/8 degree cells.
 const int min_zoom = 3;
 
@@ -185,13 +163,6 @@ double Ease(double s) {
     return s * s * (3.0 - 2.0 * s);
 }
 
-// Split distance for a camera at the given height above the site
-double SplitDistance(double height) {
-    const double s = std::log(std::max(height, 1.0) / taper_end_height) / std::log(taper_start_height / taper_end_height);
-    const double fly = 1 + Ease(s) * (fly_split - 1);
-    return std::clamp(height / split_scale_height, fly, max_split_distance);
-}
-
 // Sun elevation for a camera at the given height above the site
 float SunElevation(double height) {
     const double s = std::log(start_height / std::max(height, 1.0)) / std::log(start_height / sun_settle_height);
@@ -227,7 +198,7 @@ int main(int argc, char* argv[]) {
     bool save = false;
     bool window = true;
     bool use_rocks = true;
-    std::vector<ChGeoTiffSource> dems;
+    DemoSite place = GetDetailedDemoSite();
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--lambert"))
             hapke = false;
@@ -237,8 +208,8 @@ int main(int argc, char* argv[]) {
             window = false;
         else if (!std::strcmp(argv[i], "--no-rocks"))
             use_rocks = false;
-        else
-            dems.push_back({argv[i]});
+        else if (!std::strcmp(argv[i], "--site") && i + 1 < argc)
+            place = GetDetailedDemoSite(argv[++i]);
     }
     const double end_time = hold_time + descent_time + follow_time;
     std::cout << "Material: " << (hapke ? "Hapke" : "Lambertian") << ", " << end_time << " s" << std::endl;
@@ -251,10 +222,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Surface and site frame, one surface for physics and rendering so the wheels ride the rendered ground
-    auto surface = CreateSiteSurface(dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const DemoSite place = GetDemoSite(dems);
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
     ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
@@ -328,10 +296,10 @@ int main(int argc, char* argv[]) {
     // Terrain and rocks as the camera sees them. The quadtree follows the camera, from orbit to the ground, and
     // every tile it holds is drawn, at its true place on the sphere: the site frame is flat, which the rover
     // cannot tell apart from the sphere over the few tens of meters it drives, but the camera can from orbit.
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
     world->SetMinZoom(min_zoom);
-    ChPlanetVisualMesh visual_terrain(&sys, world, site);
-    visual_terrain.SetShape(ChPlanetVisualMesh::Shape::SPHERE);
+    world->SetViewport(2 * std::atan(std::tan(0.5 * fov) * image_height / image_width), image_height);
+    ChPlanetVisualMesh visual_terrain(&sys, world, site, ChTilePlacement::Shape::SPHERE);
     visual_terrain.SetMaterial(CreateRegolithMaterial(hapke, ChColor(0.7f, 0.7f, 0.7f)));
 
     ChRockBodies boulders(&sys, surface, site, ground_mat, rock_min_radius);
@@ -387,7 +355,6 @@ int main(int argc, char* argv[]) {
         camera_body->SetCoordsys(CameraAt(time, rover_target(), rover_heading()).GetCoordsys());
         if (step % frame_steps == 0) {
             const double height = camera_body->GetPos().z();
-            world->SetLodCriterion(chrono_types::make_shared<ChDistanceLod>(SplitDistance(height)));
             // Changing a light restages the scene, so only while the Sun moves
             const float elevation = SunElevation(height);
             if (elevation != sun_elevation) {

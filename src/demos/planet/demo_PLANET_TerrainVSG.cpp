@@ -14,16 +14,14 @@
 //
 // Quadtree planetary terrain in a VSG window: a ball drops onto a rigid
 // PlanetTerrain patch while the ChPlanetVisualizationVSG plugin streams the
-// quadtree tiles around the camera, on the Moon preset. GeoTIFF paths on the
-// command line form the DEM stack; with none, the Moon preset's global low
-// resolution and Apollo 17 models are used, downloaded the first time.
-// A JSON terrain file in their place takes the demo to the site it describes:
-// data/planet/moon/mons_mouton.json to a mountain near the Moon's south pole.
+// quadtree tiles around the camera, on the Moon. --site mons_mouton takes the demo to a mountain near the
+// Moon's south pole, in place of the Apollo 17 landing site. The elevation models
+// are downloaded the first time.
 //
 // =============================================================================
 
+#include <cstring>
 #include <iostream>
-#include <vector>
 
 #include "chrono/physics/ChBodyEasy.h"
 #include "chrono/physics/ChSystemNSC.h"
@@ -47,27 +45,17 @@ using namespace chrono::vehicle;
 // Quadtree zoom the physics surface is sampled at.
 const int zoom = 15;
 
-// Quadtree root tile size (deg) and ring half-width (tiles), as the interactive renderer uses.
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 10;
-
 const double step_size = 1e-3;
 
 int main(int argc, char* argv[]) {
     std::cout << "Copyright (c) 2026 projectchrono.org\nChrono version: " << CHRONO_VERSION << std::endl;
 
-    // GeoTIFF paths from the command line.
-    std::vector<ChGeoTiffSource> dems;
-    for (int i = 1; i < argc; ++i)
-        dems.push_back({argv[i]});
+    const DemoSite place = argc == 3 && !std::strcmp(argv[1], "--site") ? GetDemoSite(argv[2]) : GetDemoSite();
 
     // One surface for physics and rendering, so the wheels ride the drawn ground.
-    auto surface = CreateDemoSurface(dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
-    const DemoSite place = GetDemoSite(dems);
+    auto surface = ChMoon::CreateSurface(place.dems, zoom);
     const ChSiteFrame site = surface->MakeSiteFrame(place.lon, place.lat);
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
 
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(ChVector3d(0, 0, -surface->GetBody().GetSurfaceGravity()));
@@ -87,7 +75,7 @@ int main(int argc, char* argv[]) {
     sys.Add(ball);
 
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
-    vis_planet->SetGroundImage(GetDemoGroundImage(dems));
+    vis_planet->AddPainter(ChMoon::CreateColorPainter());
 
     auto vis = chrono_types::make_shared<vsg3d::ChVisualSystemVSG>();
     vis->AttachSystem(&sys);

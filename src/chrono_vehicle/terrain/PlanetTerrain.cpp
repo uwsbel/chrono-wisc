@@ -17,8 +17,6 @@
 #include <vector>
 
 #include "chrono/collision/ChCollisionShapeTriangleMesh.h"
-
-#include "chrono_planet/ChSiteHoles.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 
 #include "chrono_vehicle/terrain/PlanetTerrain.h"
@@ -90,7 +88,7 @@ void PlanetTerrain::RebuildPatch(const ChVector2d& center) {
     const double lat0 = center_lat - (n - 1) / 2.0 * step_lat;
 
     std::vector<double> h;
-    m_surface->GetElevationGrid(planet::ChGeoGrid{lon0, lat0, step_lon, step_lat, n, m_surface->GetSampleSpacing()}, h);
+    m_surface->GetElevationGrid(planet::ChGeoGrid{lon0, lat0, step_lon, step_lat, n, n, m_surface->GetSampleSpacing()}, h);
 
     std::vector<ChVector3d> verts(static_cast<size_t>(n) * n);
     for (int j = 0; j < n; ++j)
@@ -109,15 +107,12 @@ void PlanetTerrain::RebuildPatch(const ChVector2d& center) {
             tris.emplace_back(a, b, d);
             tris.emplace_back(a, d, c);
         }
-    planet::CutSiteHoles(*mesh, m_holes);
 
     auto body = chrono_types::make_shared<ChBody>();
     body->SetFixed(true);
     auto shape = chrono_types::make_shared<ChCollisionShapeTriangleMesh>(m_material, mesh, true, false, 0.005);
     body->AddCollisionShape(shape);
     body->EnableCollision(true);
-    for (int family : m_disallowed_families)
-        body->GetCollisionModel()->DisallowCollisionsWith(family);
     m_system->Add(body);
     // Collision models are bound only at the system's first step, so a body added later must be bound here.
     if (auto* coll = m_system->GetCollisionSystem().get())
@@ -128,21 +123,7 @@ void PlanetTerrain::RebuildPatch(const ChVector2d& center) {
     m_ground = body;
 }
 
-void PlanetTerrain::AddHole(const planet::ChSiteRegion& hole, std::function<double(double x, double y)> height) {
-    m_holes.push_back(hole);
-    m_hole_heights.push_back(std::move(height));
-}
-
-const std::function<double(double, double)>* PlanetTerrain::HoleHeight(double x, double y) const {
-    for (size_t h = 0; h < m_holes.size(); ++h)
-        if (m_hole_heights[h] && m_holes[h].Contains(x, y))
-            return &m_hole_heights[h];
-    return nullptr;
-}
-
 double PlanetTerrain::SurfaceHeight(double x, double y) const {
-    if (const auto* height = HoleHeight(x, y))
-        return (*height)(x, y);
     double lon, lat;
     m_site.ToLonLat(x, y, lon, lat);
     return m_surface->GetElevation(lon, lat) - m_site.GetOriginElevation();

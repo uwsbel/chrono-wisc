@@ -41,7 +41,7 @@ class CH_PLANET_API ChTileSunlight {
   public:
     ChTileSunlight(std::shared_ptr<const ChPlanetSurface> surface) : m_surface(std::move(surface)) {}
 
-    /// The share of the Sun seen, from 0 to 1, at the samples of a grid that are not on its border, in their order.
+    /// The share of the Sun seen, from 0 to 1, at the samples of a square grid that are not on its border, in their order.
     /// `heights` are those of the grid's samples (m, see ChPlanetSurface::GetStaticElevationGrid), and `to_sun` is the
     /// planet-centered unit vector toward the Sun.
     std::vector<float> GetShares(const ChGeoGrid& grid, const std::vector<double>& heights, const ChVector3d& to_sun) const;

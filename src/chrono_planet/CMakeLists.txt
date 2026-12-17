@@ -44,13 +44,8 @@ endif()
 set(Chrono_PLANET_FILES
     ChApiPlanet.h
     ChGeoGrid.h
-    ChLevelOfDetail.h
-    ChLevelOfDetail.cpp
     ChPlanetBody.h
     ChPlanetBody.cpp
-    ChCompaction.h
-    ChCompaction.cpp
-    ChGroundImage.h
     ChPlanetSurface.h
     ChPlanetSurface.cpp
     ChPlanetVisualMesh.h
@@ -58,102 +53,27 @@ set(Chrono_PLANET_FILES
     ChRockBodies.h
     ChRockBodies.cpp
     ChSiteFrame.h
-    ChSiteHoles.h
-    ChSiteHoles.cpp
     ChTilePlacement.h
     ChTilePlacement.cpp
+    core/PlanetMath.h
 )
 source_group("" FILES ${Chrono_PLANET_FILES})
 
-set(Chrono_PLANET_TERRAIN_FILE_FILES
-    terrain_file/ChPlanetTerrainFactory.h
-    terrain_file/ChPlanetTerrainFactory.cpp
-    terrain_file/ChPlanetTerrainFile.h
-    terrain_file/ChPlanetTerrainFile.cpp
-    terrain_file/ChTerrainFileEntry.h
-    terrain_file/ChTerrainFileEntry.cpp
-    terrain_file/TerrainFileTypes.h
-    terrain_file/TerrainFileTypes.cpp
-)
-source_group("terrain_file" FILES ${Chrono_PLANET_TERRAIN_FILE_FILES})
-
-set(Chrono_PLANET_PAINTERS_FILES
-    painters/ChDeformationPainter.h
-    painters/ChDeformationPainter.cpp
-    painters/ChImagePainter.h
-    painters/ChImagePainter.cpp
-    painters/ChMaterialVariants.h
-    painters/ChMaterialVariants.cpp
-    painters/ChTilePainter.h
-)
-source_group("painters" FILES ${Chrono_PLANET_PAINTERS_FILES})
-
-set(Chrono_PLANET_CORE_FILES
-    core/Perlin.h
-    core/Perlin.cpp
-    core/PlanetMath.h
-)
-source_group("core" FILES ${Chrono_PLANET_CORE_FILES})
-
-set(Chrono_PLANET_SAMPLERS_FILES
-    samplers/ChElevationSampler.h
-    samplers/ChElevationSampler.cpp
-    samplers/ChElevationFunction.h
-    samplers/ChElevationFunction.cpp
-    samplers/ChNoiseElevation.h
-    samplers/ChNoiseElevation.cpp
-)
-source_group("samplers" FILES ${Chrono_PLANET_SAMPLERS_FILES})
-
 set(Chrono_PLANET_DEM_FILES
-    dem/ChDemCatalog.h
-    dem/ChDemCatalog.cpp
-    dem/ChRasterDownload.h
-    dem/ChRasterDownload.cpp
+    samplers/ChElevationSampler.h
     dem/ChGeoTiffStack.h
     dem/ChGeoTiffStack.cpp
-    dem/GeoTIFFLoader.h
-    dem/GeoTIFFLoader.cpp
     dem/Projection.h
     dem/Projection.cpp
+    dem/Raster.h
+    dem/Raster.cpp
+    dem/RasterDownload.h
+    dem/RasterDownload.cpp
 )
 source_group("dem" FILES ${Chrono_PLANET_DEM_FILES})
 
-set(Chrono_PLANET_LOD_FILES
-    lod/ChLodCriterion.h
-    lod/ChDistanceLod.h
-    lod/ChDistanceLod.cpp
-    lod/ChScreenSpaceLod.h
-    lod/ChScreenSpaceLod.cpp
-    lod/ChPlanetQuadtree.h
-    lod/ChPlanetQuadtree.cpp
-    lod/ChTileSunlight.h
-    lod/ChTileSunlight.cpp
-    lod/ChTileMesh.h
-    lod/ChTileMesh.cpp
-    lod/ChTileVertex.h
-    lod/QuadtreeTile.h
-    lod/QuadtreeTile.cpp
-    lod/TileBounds.h
-    lod/TileBounds.cpp
-    lod/TileMeshBuilder.h
-    lod/TileMeshBuilder.cpp
-)
-source_group("lod" FILES ${Chrono_PLANET_LOD_FILES})
-
 set(Chrono_PLANET_FILTERS_FILES
     filters/ChSurfaceFilter.h
-    filters/ChSurfaceFilter.cpp
-    filters/ChClampFilter.h
-    filters/ChClampFilter.cpp
-    filters/ChFilterChain.h
-    filters/ChFilterChain.cpp
-    filters/ChFunctionFilter.h
-    filters/ChFunctionFilter.cpp
-    filters/ChRegionFilter.h
-    filters/ChRegionFilter.cpp
-    filters/ChScaleFilter.h
-    filters/ChScaleFilter.cpp
     filters/ChDynamicFilter.h
     filters/ChDynamicFilter.cpp
     filters/ChDeformationFilter.h
@@ -161,40 +81,46 @@ set(Chrono_PLANET_FILTERS_FILES
 )
 source_group("filters" FILES ${Chrono_PLANET_FILTERS_FILES})
 
-set(Chrono_PLANET_GEOMETRY_FILES
-    geometry/ChRockShape.h
-    geometry/ChRockShape.cpp
-)
-source_group("geometry" FILES ${Chrono_PLANET_GEOMETRY_FILES})
-
 set(Chrono_PLANET_PROCEDURAL_FILES
-    procedural/ChReliefLayer.h
-    procedural/ChReliefLayer.cpp
-    procedural/ChBaseReliefLayer.h
-    procedural/ChBaseReliefLayer.cpp
     procedural/ChCraterLayer.h
     procedural/ChCraterLayer.cpp
-    procedural/ChSizeFrequency.h
-    procedural/ChPowerLawSizeFrequency.h
-    procedural/ChPowerLawSizeFrequency.cpp
-    procedural/ChNeukumSizeFrequency.h
-    procedural/ChNeukumSizeFrequency.cpp
-    procedural/ChMinimumSizeFrequency.h
-    procedural/ChMinimumSizeFrequency.cpp
     procedural/ChRockField.h
-    procedural/ChRockField.cpp
     procedural/ChRockLayer.h
     procedural/ChRockLayer.cpp
     procedural/ChRoughnessLayer.h
     procedural/ChRoughnessLayer.cpp
     procedural/FieldGrid.h
+    procedural/GradientNoise.h
+    procedural/GradientNoise.cpp
     procedural/SphereLattice.h
+    geometry/ChRockShape.h
+    geometry/ChRockShape.cpp
 )
 source_group("procedural" FILES ${Chrono_PLANET_PROCEDURAL_FILES})
 
+set(Chrono_PLANET_LOD_FILES
+    lod/ChLodCriterion.h
+    lod/ChScreenSpaceLod.h
+    lod/ChPlanetQuadtree.h
+    lod/ChPlanetQuadtree.cpp
+    lod/ChTileMesh.h
+    lod/ChTileMesh.cpp
+    lod/ChTileSunlight.h
+    lod/ChTileSunlight.cpp
+    lod/TileMeshBuilder.h
+    lod/TileMeshBuilder.cpp
+)
+source_group("lod" FILES ${Chrono_PLANET_LOD_FILES})
 
-# Presets for particular bodies. They use only the public API above; nothing in the
-# core includes them.
+set(Chrono_PLANET_PAINTERS_FILES
+    painters/ChTilePainter.h
+    painters/ChImagePainter.h
+    painters/ChImagePainter.cpp
+    painters/ChDeformationPainter.h
+    painters/ChDeformationPainter.cpp
+)
+source_group("painters" FILES ${Chrono_PLANET_PAINTERS_FILES})
+
 set(Chrono_PLANET_PLANETS_FILES
     planets/earth/ChEarth.h
     planets/earth/ChEarth.cpp
@@ -202,8 +128,6 @@ set(Chrono_PLANET_PLANETS_FILES
     planets/mars/ChMars.cpp
     planets/moon/ChMoon.h
     planets/moon/ChMoon.cpp
-    planets/ChPlanetPreset.h
-    planets/ChPlanetPreset.cpp
 )
 source_group("planets" FILES ${Chrono_PLANET_PLANETS_FILES})
 
@@ -211,11 +135,11 @@ source_group("planets" FILES ${Chrono_PLANET_PLANETS_FILES})
 # floating-point work out of a conditional and skip the errno check on sqrt.
 # Neither changes a result and nothing here reads errno.
 set_source_files_properties(
-    procedural/ChBaseReliefLayer.cpp
     procedural/ChCraterLayer.cpp
     procedural/ChRockLayer.cpp
     procedural/ChRoughnessLayer.cpp
-    dem/ChGeoTiffStack.cpp
+    procedural/GradientNoise.cpp
+    dem/Raster.cpp
     lod/ChTileSunlight.cpp
     lod/TileMeshBuilder.cpp
     PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang>:-fno-math-errno;-fno-trapping-math>"
@@ -226,15 +150,11 @@ set_source_files_properties(
 
 add_library(Chrono_planet
     ${Chrono_PLANET_FILES}
-    ${Chrono_PLANET_CORE_FILES}
-    ${Chrono_PLANET_SAMPLERS_FILES}
     ${Chrono_PLANET_DEM_FILES}
-    ${Chrono_PLANET_TERRAIN_FILE_FILES}
-    ${Chrono_PLANET_PAINTERS_FILES}
-    ${Chrono_PLANET_LOD_FILES}
     ${Chrono_PLANET_FILTERS_FILES}
-    ${Chrono_PLANET_GEOMETRY_FILES}
     ${Chrono_PLANET_PROCEDURAL_FILES}
+    ${Chrono_PLANET_LOD_FILES}
+    ${Chrono_PLANET_PAINTERS_FILES}
     ${Chrono_PLANET_PLANETS_FILES}
 )
 add_library(Chrono::planet ALIAS Chrono_planet)
@@ -282,8 +202,6 @@ if(CH_PLANET_ENABLE_TERRAINGEN)
   message(STATUS "Add Chrono_planet_terraingen library (TerrainGen ${terraingen_VERSION})")
 
   set(Chrono_PLANET_TERRAINGEN_FILES
-      terraingen/ChTerrainGenFile.h
-      terraingen/ChTerrainGenFile.cpp
       terraingen/ChTerrainGenRocks.h
       terraingen/ChTerrainGenRocks.cpp
       terraingen/ChTerrainGenSampler.h
@@ -323,19 +241,17 @@ endif()
 # Install files
 #-------------------------------------------------------------------------------
 
-# Public headers only: core/, the tile building behind ChPlanetQuadtree, and the helpers of dem/, procedural/,
-# geometry/ and terrain_file/ are internal, and no public header includes them.
+# Public headers only: the others are internal, and no public header includes them.
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         DESTINATION include/chrono_planet
         FILES_MATCHING PATTERN "*.h"
         PATTERN "core" EXCLUDE
-        PATTERN "GeoTIFFLoader.h" EXCLUDE
         PATTERN "Projection.h" EXCLUDE
-        PATTERN "TerrainFileTypes.h" EXCLUDE
+        PATTERN "Raster.h" EXCLUDE
+        PATTERN "RasterDownload.h" EXCLUDE
         PATTERN "FieldGrid.h" EXCLUDE
+        PATTERN "GradientNoise.h" EXCLUDE
         PATTERN "SphereLattice.h" EXCLUDE
-        PATTERN "QuadtreeTile.h" EXCLUDE
-        PATTERN "TileBounds.h" EXCLUDE
         PATTERN "TileMeshBuilder.h" EXCLUDE)
 
 # Dependencies on other Chrono components, for the exported ChronoConfig.
@@ -352,7 +268,6 @@ if(CH_ENABLE_MODULE_VSG)
       visualization/ChPlanetVisualizationVSG.h
       visualization/ChPlanetVisualizationVSG.cpp
       visualization/BackgroundThread.h
-      visualization/BackgroundThread.cpp
       visualization/ChGroundDetail.h
       visualization/ChTileDrawsVSG.h
       visualization/ChTileDrawsVSG.cpp

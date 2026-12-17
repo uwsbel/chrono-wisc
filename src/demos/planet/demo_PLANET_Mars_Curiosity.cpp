@@ -20,10 +20,7 @@
 // streams the quadtree tiles around the chase camera, and an ImGui panel shows
 // where the rover is on the planet.
 //
-// Command line: one JSON terrain file (see ChPlanetTerrainFile.h), or raster
-// paths (any GDAL elevation raster, such as a MOLA or HiRISE terrain model) to
-// drive on real terrain; with none, the preset's procedural ground. Flags:
-// --no-rocks, --wireframe.
+// Flags: --no-rocks, --wireframe.
 //
 // =============================================================================
 
@@ -46,7 +43,6 @@
 #include "chrono_planet/lod/ChPlanetQuadtree.h"
 #include "chrono_planet/planets/mars/ChMars.h"
 
-#include "PlanetDemoSetup.h"
 #include "chrono_planet/visualization/ChPlanetVisualizationVSG.h"
 
 #include "chrono_vehicle/terrain/PlanetTerrain.h"
@@ -65,10 +61,6 @@ using namespace chrono::curiosity;
 const double site_lon = 137.44;
 const double site_lat = -4.59;
 const int zoom = 15;
-
-// Quadtree root tile size (deg) and ring half-width (tiles).
-const double root_tile_deg = 15.0;
-const int view_range_tiles = 10;
 
 // Physics
 const double gravity = ChMars::kGravity;
@@ -148,29 +140,22 @@ class PlanetStatsVSG : public vsg3d::ChGuiComponentVSG {
 int main(int argc, char* argv[]) {
     std::cout << "Copyright (c) 2026 projectchrono.org\nChrono version: " << CHRONO_VERSION << std::endl;
 
-    // Command line: flags, then GeoTIFF paths.
     bool use_rocks = true;
     bool wireframe = false;
-    std::vector<ChGeoTiffSource> dems;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--no-rocks"))
             use_rocks = false;
         else if (!std::strcmp(argv[i], "--wireframe"))
             wireframe = true;
-        else {
-            dems.push_back({argv[i]});
-        }
     }
 
     // Surface, site frame and quadtree world
     // One surface for physics and rendering, so the wheels ride the drawn ground.
-    auto surface = CreatePresetSurface(ChMars(), dems, zoom, root_tile_deg);
-    if (!surface)
-        return 1;
+    auto surface = ChMars::CreateSurface({}, zoom);
     ChSiteFrame site = surface->MakeSiteFrame(site_lon, site_lat);
     std::cout << "Site origin elevation: " << site.GetOriginElevation() << " m" << std::endl;
 
-    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface, view_range_tiles);
+    auto world = chrono_types::make_shared<ChPlanetQuadtree>(surface);
 
     // Multibody system
     ChSystemNSC sys;
@@ -221,7 +206,7 @@ int main(int argc, char* argv[]) {
 
     // Boulder field, seeded around the site before the rover moves
     ChRockBodies boulders(&sys, surface, site, ground_mat, rock_min_radius);
-    boulders.SetColor(ChColor(0.66f, 0.43f, 0.32f));
+    boulders.GetVisualMaterial()->SetDiffuseColor(ChColor(0.66f, 0.43f, 0.32f));
     if (use_rocks)
         boulders.Update(chassis->GetPos(), rock_spawn_radius);
     std::cout << "Boulders around the site: " << boulders.GetNumRocks() << std::endl;
