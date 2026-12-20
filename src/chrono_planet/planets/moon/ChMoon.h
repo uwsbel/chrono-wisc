@@ -23,6 +23,8 @@
 #include <string>
 #include <vector>
 
+#include "chrono/assets/ChVisualMaterial.h"
+
 #include "chrono_planet/ChPlanetSurface.h"
 #include "chrono_planet/dem/ChGeoTiffStack.h"
 #include "chrono_planet/painters/ChImagePainter.h"
@@ -48,7 +50,12 @@ class CH_PLANET_API ChMoon {
     static std::shared_ptr<ChPlanetSurface> CreateSurface(const std::vector<ChGeoTiffSource>& dems = {}, int zoom = 15);
 
     /// The Moon's color from the LROC Wide Angle Camera (2.7 km per pixel): maria, highlands and the rays of young craters.
+    /// Its ground scatters light as regolith does (see SetRegolithScattering).
     static std::shared_ptr<ChImagePainter> CreateColorPainter();
+
+    /// Make a material scatter light as lunar regolith does, by Hapke's model: back toward the Sun more than elsewhere, and
+    /// without the darkening of other matte things at a low angle. It keeps its color. For dust-covered rocks as well.
+    static void SetRegolithScattering(ChVisualMaterial& material);
 
     // Elevation models, kept in planet/moon/ under the Chrono data directory and downloaded when first used.
 
@@ -71,7 +78,7 @@ class CH_PLANET_API ChMoon {
     /// Craters from 80 km down to 1.25 m, with the depths and rims of Pike (1977). Under a few hundred meters there are
     /// from a third to two thirds as many as in the lunar equilibrium (Trask, 1966), and above that fewer.
     static ChCraterLayer::Params CraterParams();
-    /// Boulders from 6 cm to 4 m over 2% of the ground.
+    /// Rocks from 6 cm to 2 m, as many of each size as at the Surveyor sites on the maria, over 0.9% of the ground.
     static ChRockLayer::Params RockParams();
     /// Regolith roughness, 4 m down to 3 cm wavelengths.
     static ChRoughnessLayer::Params RoughnessParams();

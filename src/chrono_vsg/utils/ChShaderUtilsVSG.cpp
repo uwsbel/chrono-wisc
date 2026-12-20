@@ -87,7 +87,7 @@ vsg::ref_ptr<vsg::ShaderSet> createPbrShaderSet(vsg::ref_ptr<const vsg::Options>
     shaderSet->addAttributeBinding("vsg_JointWeights", "VSG_SKINNING", 11, VK_FORMAT_R32G32B32A32_SFLOAT, vsg::vec4Array::create(1));
 
     shaderSet->addAttributeBinding("vsg_FarVertex", "VSG_DISTANCE_MORPH", 12, VK_FORMAT_R32G32B32A32_SFLOAT, vsg::vec4Array::create(1));
-    shaderSet->addAttributeBinding("vsg_FarNormal", "VSG_DISTANCE_MORPH", 13, VK_FORMAT_R32G32B32_SFLOAT, vsg::vec3Array::create(1));
+    shaderSet->addAttributeBinding("vsg_FarNormal", "VSG_DISTANCE_MORPH", 13, VK_FORMAT_R32G32B32A32_SFLOAT, vsg::vec4Array::create(1));
     shaderSet->addAttributeBinding("vsg_DetailFlattening", "VSG_SURFACE_DETAIL", 14, VK_FORMAT_R32G32_SFLOAT, vsg::vec2Array::create(1));
     shaderSet->addAttributeBinding("vsg_TileNormalCoord", "VSG_TILE_NORMAL_MAP", 15, VK_FORMAT_R32G32B32A32_SFLOAT, vsg::vec4Array::create(1));
 
@@ -120,13 +120,23 @@ vsg::ref_ptr<vsg::ShaderSet> createPbrShaderSet(vsg::ref_ptr<const vsg::Options>
                                     vsg::mat4Value::create());
 
     shaderSet->addDescriptorBinding("distanceMorph", "VSG_DISTANCE_MORPH", MATERIAL_DESCRIPTOR_SET, 13, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT,
-                                    vsg::vec4Array::create(1 + kMaxMorphRanges));
+                                    vsg::vec4Array::create(1 + kMaxMorphRanges + kMaxMorphEases));
 
     shaderSet->addDescriptorBinding("surfaceDetail", "VSG_SURFACE_DETAIL", MATERIAL_DESCRIPTOR_SET, 14, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
-                                    vsg::vec4Array::create(3), vsg::CoordinateSpace::LINEAR);
+                                    vsg::vec4Array::create(5), vsg::CoordinateSpace::LINEAR);
+
+    shaderSet->addDescriptorBinding("hapkeMaterial", "VSG_HAPKE", MATERIAL_DESCRIPTOR_SET, 15, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    vsg::vec4Array::create(2), vsg::CoordinateSpace::LINEAR);
+
+    shaderSet->addDescriptorBinding("shadowHeightMap", "VSG_SHADOW_HEIGHTS", MATERIAL_DESCRIPTOR_SET, 16, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    vsg::vec2Array2D::create(1, 1, vsg::Data::Properties{VK_FORMAT_R32G32_SFLOAT}), vsg::CoordinateSpace::LINEAR);
+    shaderSet->addDescriptorBinding("shadowHeightFrame", "VSG_SHADOW_HEIGHTS", MATERIAL_DESCRIPTOR_SET, 17, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    vsg::mat4Value::create(), vsg::CoordinateSpace::LINEAR);
 
     shaderSet->addDescriptorBinding("tileNormalMap", "VSG_TILE_NORMAL_MAP", kTileDescriptorSet, 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                                     vsg::uintArray2D::create(1, 1, vsg::Data::Properties{VK_FORMAT_A2B10G10R10_UNORM_PACK32}), vsg::CoordinateSpace::LINEAR);
+    shaderSet->addDescriptorBinding("tileBrightnessMap", "VSG_TILE_NORMAL_MAP", kTileDescriptorSet, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT,
+                                    vsg::ushortArray2D::create(1, 1, vsg::Data::Properties{VK_FORMAT_R16_UNORM}), vsg::CoordinateSpace::LINEAR);
 
     shaderSet->addDescriptorBinding("lightData", "", VIEW_DESCRIPTOR_SET, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                     vsg::vec4Array::create(64));
@@ -208,7 +218,8 @@ vsg::ref_ptr<vsg::StateGroup> createPbrStateGroup(vsg::ref_ptr<const vsg::Option
                                                   bool double_faced,
                                                   bool wireframe,
                                                   float wire_width,
-                                                  const ChGroundShadingVSG& ground) {
+                                                  const ChGroundShadingVSG& ground,
+                                                  vsg::ref_ptr<ChShadowHeightsVSG> shadow_heights) {
     vsg::ref_ptr<vsg::SharedObjects> sharedObjects;
 
     bool use_blending = (material->GetOpacity() < 1.0) || (!material->GetOpacityTexture().empty());
@@ -232,6 +243,8 @@ vsg::ref_ptr<vsg::StateGroup> createPbrStateGroup(vsg::ref_ptr<const vsg::Option
     auto theScale = material->GetTextureScale();
     auto pbrMat = createPbrMaterialFromChronoMaterial(material);
     graphicsPipelineConfig->assignDescriptor("PbrMaterial", pbrMat);
+    if (material->GetBSDF() == BSDFType::HAPKE)
+        graphicsPipelineConfig->assignDescriptor("hapkeMaterial", createHapkeParametersFromChronoMaterial(*material));
 
     graphicsPipelineConfig->enableArray("vsg_Vertex", VK_VERTEX_INPUT_RATE_VERTEX, 12);
     graphicsPipelineConfig->enableArray("vsg_Normal", VK_VERTEX_INPUT_RATE_VERTEX, 12);
@@ -239,7 +252,7 @@ vsg::ref_ptr<vsg::StateGroup> createPbrStateGroup(vsg::ref_ptr<const vsg::Option
     graphicsPipelineConfig->enableArray("vsg_Color", VK_VERTEX_INPUT_RATE_VERTEX, 16);
     if (ground.distance_morph) {
         graphicsPipelineConfig->enableArray("vsg_FarVertex", VK_VERTEX_INPUT_RATE_VERTEX, 16);
-        graphicsPipelineConfig->enableArray("vsg_FarNormal", VK_VERTEX_INPUT_RATE_VERTEX, 12);
+        graphicsPipelineConfig->enableArray("vsg_FarNormal", VK_VERTEX_INPUT_RATE_VERTEX, 16);
         graphicsPipelineConfig->assignDescriptor("distanceMorph", ground.distance_morph);
     }
     if (ground.surface_detail) {
@@ -249,6 +262,10 @@ vsg::ref_ptr<vsg::StateGroup> createPbrStateGroup(vsg::ref_ptr<const vsg::Option
     if (ground.tile_normal_maps) {
         graphicsPipelineConfig->enableArray("vsg_TileNormalCoord", VK_VERTEX_INPUT_RATE_VERTEX, 16);
         defines.insert("VSG_TILE_NORMAL_MAP");
+    } else if (shadow_heights) {
+        // The one map and frame, shared by all that is drawn
+        graphicsPipelineConfig->assignTexture("shadowHeightMap", vsg::ImageInfoList{shadow_heights->GetMap()});
+        graphicsPipelineConfig->assignDescriptor("shadowHeightFrame", vsg::BufferInfoList{shadow_heights->GetFrame()});
     }
 
     /*
@@ -497,6 +514,33 @@ vsg::ref_ptr<vsg::PbrMaterialValue> createPbrMaterialFromChronoMaterial(std::sha
     pbrMat->value().alphaMaskCutoff = 0.3f;
 
     return pbrMat;
+}
+
+vsg::ref_ptr<vsg::vec4Array> createHapkeParametersFromChronoMaterial(const ChVisualMaterial& material) {
+    const double w = material.GetHapkeW(), b = material.GetHapkeB(), c = material.GetHapkeC();
+    const double amplitude = material.GetHapkeBs0(), width = std::max(material.GetHapkeHs(), 1e-4f);
+    const double tan_theta = std::max(std::tan(material.GetHapkeRoughness()), 1e-3f);
+    const double filled = 1.209 * std::pow(material.GetHapkePhi(), 2.0 / 3.0);
+    const double porosity = filled > 1e-6 ? -std::log(1 - std::min(filled, 0.999)) / filled : 1.0;
+
+    // The scale: what hapkeBrightness gives for light at 30 degrees seen from straight above, where the model is simpler,
+    // is to be the brightness of a diffuse surface
+    const double cos_i = std::sqrt(0.75), sin_i = 0.5, cos_g = cos_i, tan_half_g = sin_i / (1 + cos_i);
+    const double chi = 1 / std::sqrt(1 + CH_PI * tan_theta * tan_theta), x = cos_i / (sin_i * tan_theta);
+    const double mu0 = chi * (cos_i + sin_i * tan_theta * std::exp(-x * x / CH_PI) / (2 - std::exp(-2 * x / CH_PI))), mu = chi;
+    const double seen = chi * cos_i / mu0;
+    const double gamma = std::sqrt(1 - w), r0 = (1 - gamma) / (1 + gamma);
+    auto multiple = [&](double cosine) {
+        const double y = cosine / porosity;
+        return 1 / (1 - w * y * (r0 + (0.5 - r0 * y) * std::log((1 + y) / y)));
+    };
+    auto lobe = [&](double cosine) { return (1 - b * b) * std::pow(1 - 2 * b * cosine + b * b, -1.5); };
+    const double phase = 0.5 * ((1 + c) * lobe(cos_g) + (1 - c) * lobe(-cos_g)) * (1 + amplitude / (1 + tan_half_g / width));
+    const double brightness = mu0 / (mu0 + mu) * (phase + multiple(mu0) * multiple(mu) - 1) * seen;
+    const double scale = brightness > 0 ? cos_i / brightness : 0.0;
+
+    return vsg::vec4Array::create({vsg::vec4(static_cast<float>(w), static_cast<float>(b), static_cast<float>(c), static_cast<float>(amplitude)),
+                                   vsg::vec4(static_cast<float>(width), static_cast<float>(porosity), static_cast<float>(tan_theta), static_cast<float>(scale))});
 }
 
 vsg::ref_ptr<vsg::PhongMaterialValue> createPhongMaterialFromChronoMaterial(std::shared_ptr<chrono::ChVisualMaterial> chronoMat) {

@@ -157,7 +157,7 @@ static __device__ inline void CameraHapkeShader(PerRayData_camera* prd_camera,
                         float mu0_e = chi_theta_p;
                         float mu_e = chi_theta_p;
                         float S = 0.0f;
-                        if (cos_i >= cos_g) {  // for x,y \in [0,pi], if x <= y => cos(x) >= cos(y)
+                        if (cos_i >= cos_e) {  // for x,y \in [0,pi], if x <= y => cos(x) >= cos(y)
                             mu0_e *= cos_i + sin_i * tan_theta_p * (cos_psi * E_2_e + sin_psi_half_sq * E_2_i) /
                                                  (2 - E_1_e - psi_per_pi * E_1_i);
 

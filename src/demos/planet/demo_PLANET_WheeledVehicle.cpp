@@ -151,6 +151,7 @@ int main(int argc, char* argv[]) {
 
     // Boulder field, seeded around the site before the vehicle moves
     ChRockBodies boulders(sys, surface, site, ground_mat, rock_min_radius);
+    ChMoon::SetRegolithScattering(*boulders.GetVisualMaterial());  // dusty, so they take the light as the ground does
     if (use_rocks)
         boulders.Update(vehicle.GetPos(), rock_spawn_radius);
     std::cout << "Boulders around the site: " << boulders.GetNumRocks() << std::endl;
@@ -165,6 +166,7 @@ int main(int argc, char* argv[]) {
     // Visualization: vehicle chase camera and GUI, plus the quadtree tiles around the camera
     auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
     vis_planet->AddPainter(ChMoon::CreateColorPainter());
+    vis_planet->SetSunDirection(SunDirectionAt(place, 1.2, 0.35));
 
     auto vis = chrono_types::make_shared<ChWheeledVehicleVisualSystemVSG>();
     vis->SetWindowTitle("HMMWV on planetary terrain");
@@ -179,7 +181,6 @@ int main(int argc, char* argv[]) {
     vis->SetCameraAngleDeg(40.0);
     vis->SetLightIntensity(1.0f);
     vis->SetAmbientLightFraction(0.03f);  // no sky, only what the ground throws back
-    vis->SetLightDirection(1.2, SunElevationAt(place, 0.35));
     vis->Initialize();
 
     // Simulation loop

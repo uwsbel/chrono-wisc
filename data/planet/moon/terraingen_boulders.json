@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "body": {"type": "sphere", "radius_m": 1737400},
+    "layers": [
+        {
+            "type": "boulders",
+            "min_diameter_m": 0.1,
+            "sizes": {"type": "sp8023_intercrater", "curve": "nominal"},
+            "patches": {"spread": 2.0, "size_m": 200.0},
+            "clusters": {"share": 0.3, "center_spacing_m": 50.0, "radius_m": 5.0},
+            "model_threshold": {"min_diameter_m": 0.1}
+        }
+    ]
+}

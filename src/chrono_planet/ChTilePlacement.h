@@ -55,6 +55,12 @@ class CH_PLANET_API ChTilePlacement {
     /// Planet-centered position of a point given in the tiles' axes.
     ChVector3d ToPlanet(const ChVector3d& p) const { return m_origin.TransformPointLocalToParent(p); }
 
+    /// The longitude and latitude (degrees) of the ground under a point of the system's frame.
+    void ToLonLat(const ChVector3d& p, double& lon_deg, double& lat_deg) const;
+
+    /// Where the system has a point of the planet (degrees, m): in the flat site frame, or on the round planet at rest.
+    ChVector3d FromLonLat(double lon_deg, double lat_deg, double elevation) const;
+
     /// A planet-centered direction in the tiles' axes.
     ChVector3d FromPlanetDirection(const ChVector3d& v) const { return m_origin.TransformDirectionParentToLocal(v); }
 

@@ -17,7 +17,7 @@ tiles). The Moon, Mars and the Earth come ready-made, and are built on nothing b
 |---|---|
 | `ChPlanetBody` | A body: its name, radius and surface gravity. |
 | `ChPlanetSurface` | The terrain: a sampler, and the filters its heights go through. |
-| `ChElevationSampler` | Where heights come from. `ChGeoTiffStack` reads them from rasters. |
+| `ChElevationSampler` | Where heights come from. `ChGeoTiffStack` reads them from rasters. `ChCachedSampler` keeps those of a slow one in a file. |
 | `ChSurfaceFilter` | A step that changes the heights: `ChCraterLayer`, `ChRockLayer`, `ChRoughnessLayer`. |
 | `ChDynamicFilter` | A filter that changes during a run: `ChDeformationFilter` holds ruts. |
 | `ChSiteFrame` | The east-north-up frame of a site, for a Chrono system. |
@@ -102,7 +102,7 @@ at `ChPlanetSurface::SetNoDataElevation`.
 | Layer | What it adds |
 |---|---|
 | `ChCraterLayer` | Impact craters with rims, ejecta and, in large ones, flat floors and central peaks |
-| `ChRockLayer` | The mounds of regolith that boulders sit in. `ChRockBodies` makes bodies of the boulders |
+| `ChRockLayer` | The mounds of regolith that boulders sit in. `ChRockBodies` makes bodies of the boulders. Their sizes follow the exponential law of Golombek and Rapp (1997), fitted on Mars, or with `exponent` a power law, as counts on the Moon do: `ChMoon::RockParams` has that of the Surveyor sites |
 | `ChRoughnessLayer` | Uneven ground, from hills down to clods and pits |
 
 Sizes are in meters, so the same parameters give features of the same size on any body, and a `seed` gives another
@@ -132,6 +132,12 @@ while (vis->Run()) {
 ~~~
 
 Relief finer than the grid is pressed flat where the ground was lowered (`SetFlattenStrength`).
+
+The soil works under bodies that are not wheels too, such as the pads of a lander: give `Initialize` a
+`PlanetSCMTerrain::Footprint` for each, with the box around its collision shapes. For a body that comes to rest, set
+`elastic_shear` in the parameters (`SCMTerrain::EnableElasticShear`). The standard shear formula aims its stress against
+the sliding velocity, which changes sign with every step under a body that stands, so the body creeps downhill. With
+elastic shear the soil holds it, and a wheel that slips one way meets the same stress as before.
 
 
 # CRM soil under a rover {#planet_crm}
@@ -172,19 +178,56 @@ levels start to show. The plugin tells the quadtree the size and the field of vi
 does so with `SetViewport`.
 
 A tile takes the shape of its parent as it nears the distance at which the parent takes its place, so the change is not
-seen. The plugin also shades each tile with a normal map four times finer than its vertices, which shows craters too
-small for the mesh. Tiles are built on a thread of their own, and coarser ones are drawn until they are ready.
+seen. The plugin also shades each tile with a normal map of four texels to each step between its vertices, which shows
+craters too small for the mesh. The map reaches four texels past the tile on every side, where it holds what the maps of
+the tiles beside it hold, so shading goes on across the borders of tiles.
+
+Tiles are built on a thread of their own, and coarser ones are drawn until they are ready. They come a few at a time, as
+many as build in about a tenth of a second: those that the view holds first, and of them the coarsest and nearest. After
+a jump of the camera, the ground it looks at grows finer in steps from the next frames on, and the ground beside and
+behind it follows. A renderer of your own gets the same from `ChPlanetQuadtree::Update` with a number of splits.
+
+A tile that is ready only after the camera has come nearer than that distance would show its detail from one frame to
+the next. It starts in the shape and shading of the coarser tile instead and eases to its own over half a second
+(`ChPlanetVisualizationVSG::SetEaseTime`). After a jump of the camera over several levels, each level eases in from
+the one before as it comes.
+
+A tile that merges keeps the tiles it had split into, up to 512 over the whole body
+(`ChPlanetQuadtree::SetMaxKeptTiles`), which takes up to about 350 MB with their normal maps. If it splits again, as under a
+camera that sways or circles, they come back without being built: in a few milliseconds instead of tens.
+
+A camera can pass over ground faster than its tiles are built, as when a flight is shown with its clock running fast.
+`ChPlanetVisualizationVSG::SetWaitForTiles` then holds each frame until the ground of the view before it is loaded:
+frames take as long as their tiles, and none shows ground that is still coarse.
 
 **Light.** `ChPlanetVisualizationVSG::SetSunDirection` fixes the Sun in the planet's sky. The terrain then casts shadows
-on itself, out to the horizon, at no cost per frame. Objects take no part in these: theirs are
-`ChVisualSystemVSG::EnableShadows`. Without an atmosphere, also turn down `SetAmbientLightFraction`, or the night side
-glows.
+on itself, out to the horizon, at no cost per frame. They are found for every other texel of a tile's normal map each
+way, which is where most of the time to build a tile goes. Objects cast none of these: theirs are
+`ChVisualSystemVSG::EnableShadows`, which reach a kilometer from the camera and fall on the ground from objects that are
+out of view as well. Without an atmosphere, also turn down `SetAmbientLightFraction`, or the night side glows.
 
-**Close up**, below the 1.5 cm cells of the finest tiles, the plugin draws relief and tones per pixel
-(`SetGroundDetail`). They are for looks alone: physics does not have them.
+The terrain's shadows fall on objects too: a rock on the floor of a crater is as dark as the floor, and a mast that
+stands in the shadow of a rim is lit from the height where the Sun clears the rim. For this the plugin keeps a map of how
+high the shadows reach (`ChTerrainShadowsVSG`), half a meter to a texel, over the 512 m of ground about the point that
+the camera looks at. It is found in the background and follows that point once it rests, so objects take their shadows
+a moment after the ground does, and a camera that sweeps over the ground from orbit costs no maps. Beyond the map, and
+within some 15 km of a pole, objects stay lit. Attach the plugin before
+`ChVisualSystemVSG::Initialize`: shapes that the system has bound by then do not read the map.
+
+**Close up**, the plugin draws fine relief, small pits, clods with their shadows, and tones per pixel
+(`SetGroundDetail`). They are for looks alone: physics does not have them. Clods and pits cost some GPU time within a few
+meters of the ground; `ChGroundDetail::clod_sizes` and `pit_sizes` of 0 leave them out.
 
 **Color.** Painters change the look of tiles: `ChImagePainter` drapes an image over a region, and
-`ChMoon::CreateColorPainter` gives the colors of the whole Moon, with its maria and rays.
+`ChMoon::CreateColorPainter` gives the colors of the whole Moon, with its maria and rays. A painter decides a color at
+each vertex of a tile. What is smaller than that, such as the bright ejecta of a crater a few meters wide, is a
+`ChGroundBrightness`, given to the plugin with `SetGroundBrightness`: it is asked how bright the ground is at every
+other texel of a tile's normal map each way, and that multiplies the painters' color.
+
+**Regolith** throws light back toward the Sun, so the ground is brightest around the viewer's own shadow and the full Moon
+is as bright at its edge as in the middle. Materials with `BSDFType::HAPKE` are drawn that way, by Hapke's model. Their
+color is the brightness with the Sun at 30 degrees from the vertical, seen from above, as in maps of the Moon. The
+painter of `ChMoon` uses it; `ChMoon::SetRegolithScattering` gives it to any other material, such as that of rocks.
 
 **Other renderers.** `ChPlanetVisualMesh` keeps the tiles around a viewpoint as triangle-mesh shapes on a fixed body,
 which is how Chrono::Sensor cameras see the terrain. Anything else can draw `ChPlanetQuadtree::GetMeshes`, placed with
@@ -229,8 +272,65 @@ auto boulders = chrono_types::make_shared<ChTerrainGenRocks>(ChMoon::GetBody(), 
 The configuration must put its terrain on a sphere of the body's radius. The one above makes an old highland surface.
 Leave out Chrono's own layers where they would double what the terrain has.
 
+A configuration without a source goes on heights that Chrono has, such as a stack of elevation models. That is how
+TerrainGen's boulders come onto a surface made of Chrono's own data and layers:
+
+~~~{.cpp}
+auto data = chrono_types::make_shared<ChGeoTiffStack>(ChMoon::GetBody(), std::vector<ChGeoTiffSource>{ChMoon::GlobalDem(), ChMoon::Apollo17Dem()});
+ChTerrainGenSampler placed(ChMoon::GetBody(), GetChronoDataFile("planet/moon/terraingen_boulders.json"), data);
+auto boulders = chrono_types::make_shared<ChTerrainGenRocks>(ChMoon::GetBody(), placed.GetTerrain());  // for ChRockBodies
+~~~
+
+That file has the boulders of the lunar surface design model (NASA SP-8023, the nominal curve between craters) in
+richer and poorer patches and in clusters, all of them as models: about 26 of 0.1 m and more, and 0.2 of 1 m and
+more, on 100 m2. `ChTerrainGenRocks` lists every boulder of the rectangle asked, whatever the smallest radius, which
+takes a second or so for a square 800 m wide.
+
+Layers that change the heights, such as craters, go on Chrono's data the same way, with the sampler as the ground of
+the surface. Their craters leave out those that the data shows already.
+
+**Time.** A crater layer takes about 2 microseconds for a sample on one thread, whatever the spacing: 5 million
+samples a second on 12 threads, against 50 times that for elevation models alone. Close to the ground that is enough.
+A view from orbit that passes over hundreds of kilometers a second asks for 20 million. Three things help:
+
+~~~{.cpp}
+auto ground = chrono_types::make_shared<ChTerrainGenSampler>(ChMoon::GetBody(), config_file, data);
+ground->SetUseGpu(true);
+auto kept = chrono_types::make_shared<ChCachedSampler>(ground, "ground.heights", config_text);
+auto surface = chrono_types::make_shared<ChPlanetSurface>(ChMoon::GetBody(), kept);
+~~~
+
+- `SetUseGpu` has TerrainGen work out grids on a graphics card if it finds one it can use. A large grid then takes a
+  fifth to a tenth of the time. With the threads of a tile loader sharing the one card, that is half as many samples
+  again.
+- `ChCachedSampler` keeps the grids in a file, 4 bytes a sample, so that each is worked out once: the next time the
+  camera comes the same way, the heights are read. Its last argument tells what the heights are of; a file kept for
+  another text is emptied. A flight from lunar orbit to the ground fills 3.7 GB.
+- `ChPlanetVisualizationVSG::SetWaitForTiles` holds the frames while the file is first filled, so that the view is
+  not left with coarse ground. Once it is filled, tiles load as fast as from elevation models.
+
 With TerrainGen 0.3.0, which the module is written against, the heights of a grid and of its single points differ by up to
 3 cm on a terrain with craters. What is drawn and what a wheel stands on agree to that only.
+
+**Albedo.** A configuration may also describe how bright the ground is: the bright material of fresh craters, the
+splotches that small impacts leave, rock that is brighter than regolith. `ChTerrainGenAlbedo` brings it to the ground
+about a site, as a `ChGroundBrightness`:
+
+~~~{.cpp}
+auto albedo = chrono_types::make_shared<ChTerrainGenAlbedo>(ChMoon::GetBody(), config_file, ground->GetTerrain(),
+                                                            ChTerrainGenAlbedo::Site{lon, lat}, "ground.albedo");
+vis_planet->SetGroundBrightness(albedo);
+~~~
+
+TerrainGen takes a second or more to start on a grid of albedo, however small, and a minute with the rays of craters, so
+tiles cannot ask it as they are built. The albedo is worked out once instead, as rasters about the site of 1024 pixels a
+side, each four times as wide as the one before: by default from pixels of 5 cm out to 26 km from the site, which is six
+rasters. That takes half a minute for craters, splotches and rock, and seven minutes with rays; the file named last
+keeps the rasters, 25 MB, for the next time. Past the widest raster the ground is as bright as its painters make it. The
+brightness is the albedo over its mean, so the painters still decide the tone of the ground and TerrainGen how it varies.
+
+Leave the albedo's `rocks` layer out where the boulders are bodies (`ChTerrainGenRocks`): it brightens the ground that
+each stands on, which shows around the body as a white patch.
 
 
 # For developers of the module {#planet_layout}

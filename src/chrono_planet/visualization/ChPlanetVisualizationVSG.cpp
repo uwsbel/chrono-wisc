@@ -28,8 +28,15 @@ namespace planet {
 
 namespace {
 
-// Tiles uploaded per frame: at least so many, and enough to have those of one change over with in so many frames.
-constexpr size_t kFewestUploads = 16, kUploadFrames = 30;
+// Tiles uploaded per frame: at least so many, which keeps up with the tiles that load in a frame's time, and enough to
+// have those of one change over with in so many frames. A tile takes a fifth of a millisecond, but now and then an upload
+// takes tens of milliseconds, and longer the more tiles it has.
+constexpr size_t kFewestUploads = 24, kUploadFrames = 30;
+
+// The terrain's shadows on what else is drawn are kept over a square of ground of this side (m), in a map of so many
+// texels a side.
+constexpr double kShadowSide = 512;
+constexpr int kShadowTexels = 1024;
 
 }  // namespace
 
@@ -77,6 +84,11 @@ void ChPlanetVisualizationVSG::AddPainter(std::shared_ptr<const ChTilePainter> p
     m_rebuild = true;
 }
 
+void ChPlanetVisualizationVSG::SetGroundBrightness(std::shared_ptr<const ChGroundBrightness> brightness) {
+    m_brightness = std::move(brightness);
+    m_rebuild = true;
+}
+
 void ChPlanetVisualizationVSG::SetSunDirection(const ChVector3d& to_sun) {
     m_to_sun = to_sun.GetNormalized();
     m_rebuild = true;
@@ -94,6 +106,8 @@ void ChPlanetVisualizationVSG::SetDeformationColoring(std::shared_ptr<ChDeformat
 
 void ChPlanetVisualizationVSG::OnAttach() {
     m_vsys->SetCameraVertical(CameraVerticalDir::Z);
+    // What the system binds from here on reads the terrain's shadows, which there are once the Sun has a direction
+    m_terrain_shadows = std::make_unique<ChTerrainShadowsVSG>(m_quadtree->GetSurface(), m_placement, m_vsys->EnableShadowHeights(kShadowTexels), kShadowSide);
     if (m_show_gui)
         m_vsys->AddGuiComponent(chrono_types::make_shared<GuiVSG>(this));
 }
@@ -129,6 +143,9 @@ void ChPlanetVisualizationVSG::OnRender() {
     }
 
     // See as far as a line of sight that grazes the lowest ground, and on to the highest ground behind it
+    if (m_to_sun && m_terrain_shadows)
+        m_terrain_shadows->Follow(m_vsys->GetCameraTarget(), *m_to_sun);
+
     const double radius = m_quadtree->GetSurface()->GetBody().GetRadius(), elevation = view.camera.Length() - radius;
     const double lowest = std::min(m_lowest, elevation), highest = std::max(m_highest, elevation);
     auto to_horizon = [&](double height) { return std::sqrt((height - lowest) * (2.0 * radius + lowest + height)); };
@@ -141,15 +158,17 @@ void ChPlanetVisualizationVSG::StreamTiles(const ChTileLoaderVSG::View& view) {
             auto painters = m_painters;
             if (m_coloring && m_deformation_painter)
                 painters.push_back(m_deformation_painter);
-            m_loader.Reset({m_material, painters, m_to_sun});
+            m_loader.Reset({m_material, painters, m_to_sun, m_brightness});
         }
-        m_loading = m_loader.Start(view);
+        // The first frame shows the ground as fine as it will be. Later tiles come a few at a time, unless frames wait
+        m_loading = m_loader.Start(view, m_tiles.empty() || m_wait_for_tiles);
     };
     const bool first = m_tiles.empty();
     if (first)
         load();
-    Receive(first);
-    if (!m_arrival && !m_loading.valid())
+    Receive(first || m_wait_for_tiles);
+    // The next tiles are loaded while those that arrived are still on their way to the scene
+    if (!m_loading.valid())
         load();
 }
 
@@ -184,6 +203,9 @@ void ChPlanetVisualizationVSG::Show() {
         m_draws->Show(uploaded[k]);
         m_tiles.emplace(change.added[k], uploaded[k]);
     }
+    // Tiles that frames wait for are never late
+    if (change.ease_group > 0)
+        m_draws->StartEase(change.ease_group, m_wait_for_tiles ? 0 : m_ease_time);
     m_morph_ranges = change.morph_ranges;
     m_lowest = change.lowest;
     m_highest = change.highest;

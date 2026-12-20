@@ -16,6 +16,7 @@
 #define CH_EVENT_HANDLER_VSG_H
 
 #include <vsg/ui/KeyEvent.h>
+#include <vsg/ui/ScrollWheelEvent.h>
 #include <vsg/ui/WindowEvent.h>
 
 #include "chrono_vsg/ChApiVSG.h"
@@ -37,6 +38,7 @@ class CH_VSG_API ChEventHandlerVSG {
     virtual void process(vsg::ButtonPressEvent& ev) {}
     virtual void process(vsg::ButtonReleaseEvent& ev) {}
     virtual void process(vsg::MoveEvent& ev) {}
+    virtual void process(vsg::ScrollWheelEvent& ev) {}
     virtual void process(vsg::TouchEvent& ev) {}
 
     /// The render window acquired keyboard focus.

@@ -1,6 +1,6 @@
 #version 450
 #extension GL_ARB_separate_shader_objects : enable
-#pragma import_defines (VSG_TEXTURECOORD_0, VSG_TEXTURECOORD_1, VSG_TEXTURECOORD_2, VSG_TEXTURECOORD_3, VSG_POINT_SPRITE, VSG_DIFFUSE_MAP, VSG_GREYSCALE_DIFFUSE_MAP, VSG_DETAIL_MAP, VSG_EMISSIVE_MAP, VSG_LIGHTMAP_MAP, VSG_NORMAL_MAP, VSG_METALLROUGHNESS_MAP, VSG_SPECULAR_MAP, VSG_TWO_SIDED_LIGHTING, VSG_WORKFLOW_SPECGLOSS, VSG_SHADOWS_PCSS, VSG_SHADOWS_SOFT, VSG_SHADOWS_HARD, SHADOWMAP_DEBUG, VSG_ALPHA_TEST, VSG_SURFACE_DETAIL, VSG_TILE_NORMAL_MAP)
+#pragma import_defines (VSG_TEXTURECOORD_0, VSG_TEXTURECOORD_1, VSG_TEXTURECOORD_2, VSG_TEXTURECOORD_3, VSG_POINT_SPRITE, VSG_DIFFUSE_MAP, VSG_GREYSCALE_DIFFUSE_MAP, VSG_DETAIL_MAP, VSG_EMISSIVE_MAP, VSG_LIGHTMAP_MAP, VSG_NORMAL_MAP, VSG_METALLROUGHNESS_MAP, VSG_SPECULAR_MAP, VSG_TWO_SIDED_LIGHTING, VSG_WORKFLOW_SPECGLOSS, VSG_SHADOWS_PCSS, VSG_SHADOWS_SOFT, VSG_SHADOWS_HARD, SHADOWMAP_DEBUG, VSG_ALPHA_TEST, VSG_SURFACE_DETAIL, VSG_TILE_NORMAL_MAP, VSG_HAPKE, VSG_SHADOW_HEIGHTS)
 
 // define by default for backwards compatibility
 #define VSG_SHADOWS_HARD
@@ -103,6 +103,17 @@ layout(location = 8) in float detailFlattening;
 #ifdef VSG_TILE_NORMAL_MAP
 layout(location = 9) in vec4 tileNormalCoord;  // place in the map, share of the mesh's own normal, morph
 layout(set = TILE_DESCRIPTOR_SET, binding = 0) uniform sampler2D tileNormalMap;
+layout(set = TILE_DESCRIPTOR_SET, binding = 1) uniform sampler2D tileBrightnessMap;  // a fourth of what multiplies the color
+#endif
+
+#ifdef VSG_SHADOW_HEIGHTS
+// Over a square of the ground, the height (z) at which half of the directional light shows, and how far below and above
+// it the light goes from hidden to whole. The frame takes a point from the eye to its place in the map, each way from 0
+// to 1, and its z.
+layout(set = MATERIAL_DESCRIPTOR_SET, binding = 16) uniform sampler2D shadowHeightMap;
+layout(set = MATERIAL_DESCRIPTOR_SET, binding = 17) uniform ShadowHeightFrame {
+    mat4 fromEye;
+} shadowHeightFrame;
 #endif
 
 layout(location = 0) out vec4 outColor;
@@ -146,13 +157,46 @@ float pow5(const in float value)
 #include "surface_detail.glsl"
 #endif
 
+#ifdef VSG_HAPKE
+// include the hapkeBrightness(..) implementation
+#include "hapke.glsl"
+#endif
+
+#ifdef VSG_SHADOW_HEIGHTS
+// The share of the directional light that the shadow heights leave here: all of it outside their map, which they fade
+// toward over its outer twentieth.
+float shadowHeightLight()
+{
+    vec3 place = (shadowHeightFrame.fromEye * vec4(eyePos, 1.0)).xyz;
+    vec2 fromEdge = min(place.xy, 1.0 - place.xy);
+    float inside = clamp(20.0 * min(fromEdge.x, fromEdge.y), 0.0, 1.0);
+    if (inside <= 0.0)
+        return 1.0;
+    vec2 top = textureLod(shadowHeightMap, place.xy, 0.0).rg;
+    float light = clamp(0.5 + 0.5 * (place.z - top.r) / max(top.g, 0.001), 0.0, 1.0);
+    return mix(1.0, light, inside);
+}
+#endif
+
 #ifdef VSG_TILE_NORMAL_MAP
-// The normal at this fragment, and the share of the Sun seen from there. The second level of the map is the first of the
+// How many levels coarser than it would be one of the tile's maps is read. The second level of a map is the first of the
 // parent tile's: a tile in its parent's shape is held to that or a coarser one.
+float tileMapBias(sampler2D map)
+{
+    float level = textureQueryLod(map, tileNormalCoord.xy).y;
+    return max(tileNormalCoord.w - level, 0.0);
+}
+
+// The normal at this fragment, and the share of the Sun seen from there.
 vec4 tileTexel()
 {
-    float level = textureQueryLod(tileNormalMap, tileNormalCoord.xy).y;
-    return texture(tileNormalMap, tileNormalCoord.xy, max(tileNormalCoord.w - level, 0.0));
+    return texture(tileNormalMap, tileNormalCoord.xy, tileMapBias(tileNormalMap));
+}
+
+// How bright the ground is at this fragment, beside what its material makes it.
+float tileBrightness()
+{
+    return 4.0 * texture(tileBrightnessMap, tileNormalCoord.xy, tileMapBias(tileBrightnessMap)).r;
 }
 #endif
 
@@ -305,6 +349,11 @@ vec3 BRDF(vec3 u_LightColor, vec3 v, vec3 n, vec3 l, vec3 h, float perceptualRou
     float VdotH = clamp(dot(v, h), 0.0, 1.0);
     float VdotL = clamp(dot(v, l), 0.0, 1.0);
 
+#ifdef VSG_HAPKE
+    if (unclmapped_NdotL <= 0.0) return vec3(0.0);
+    return u_LightColor * diffuseColor * (ao * hapkeBrightness(NdotL, max(NdotV, 0.01), clamp(dot(v, l), -1.0, 1.0)));
+#endif
+
     PBRInfo pbrInputs = PBRInfo(NdotL,
                                 NdotV,
                                 NdotH,
@@ -389,9 +438,13 @@ void main()
 #endif
 
 
+    vec3 n = getNormal();
+    vec3 v = normalize(viewDir);    // Vector from surface point to camera
+#ifdef VSG_TILE_NORMAL_MAP
+    baseColor.rgb *= tileBrightness();
+#endif
 #ifdef VSG_SURFACE_DETAIL
-    vec3 detailNormal;
-    surfaceDetail(baseColor.rgb, detailNormal);
+    surfaceDetail(v, baseColor.rgb, n);
 #endif
 
 #ifdef VSG_ALPHA_TEST
@@ -438,7 +491,11 @@ void main()
     ambientOcclusion = texture(aoMap, texCoord[texCoordIndices.aoMap]).r;
 #endif
 
+#ifdef VSG_HAPKE
+    diffuseColor = baseColor.rgb;  // no gloss takes a part
+#else
     diffuseColor = baseColor.rgb * (vec3(1.0) - f0);
+#endif
     diffuseColor *= 1.0 - metallic;
 
     float alphaRoughness = perceptualRoughness * perceptualRoughness;
@@ -453,12 +510,6 @@ void main()
     float reflectance90 = clamp(reflectance * 25.0, 0.0, 1.0);
     vec3 specularEnvironmentR0 = specularColor.rgb;
     vec3 specularEnvironmentR90 = vec3(1.0, 1.0, 1.0) * reflectance90;
-
-    vec3 n = getNormal();
-#ifdef VSG_SURFACE_DETAIL
-    n = normalize(n + detailNormal);
-#endif
-    vec3 v = normalize(viewDir);    // Vector from surface point to camera
 
     float shininess = 100.0f;
 
@@ -517,6 +568,12 @@ void main()
 
 #ifdef VSG_TILE_NORMAL_MAP
             intensity *= tileTexel().a;
+#endif
+#ifdef VSG_SHADOW_HEIGHTS
+            intensity *= shadowHeightLight();
+#endif
+#ifdef VSG_SURFACE_DETAIL
+            intensity *= surfaceDetailSunlight(direction, n);
 #endif
 
             // if light is too shadowed to effect the rendering skip it

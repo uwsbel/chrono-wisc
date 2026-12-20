@@ -76,15 +76,16 @@ layout(set = MATERIAL_DESCRIPTOR_SET, binding = 12) readonly buffer JointMatrice
 #endif
 
 #ifdef VSG_DISTANCE_MORPH
-// The vertex and normal of the shape a mesh takes far from the viewpoint; w selects the range of distances over which
-// it changes to it
+// The vertex and normal of the shape a mesh takes far from the viewpoint. The vertex's w selects the range of distances
+// over which it changes to it. The normal's w is the number of the group that the mesh eases in with, if it is above 0
 layout(location = 12) in vec4 vsg_FarVertex;
-layout(location = 13) in vec3 vsg_FarNormal;
+layout(location = 13) in vec4 vsg_FarNormal;
 
 layout(set = MATERIAL_DESCRIPTOR_SET, binding = 13) uniform DistanceMorph
 {
-    vec4 viewpoint;
+    vec4 viewpoint;   // w: the number of the group that came last
     vec4 ranges[32];  // start and end distance, equal where there is no change
+    vec4 eases[32];   // x: how far a group is still held in its far shape, from the one that came last back
 } distanceMorph;
 #endif
 
@@ -171,8 +172,12 @@ void main()
     vec2 morphRange = distanceMorph.ranges[int(vsg_FarVertex.w)].xy;
     if (morphRange.y > morphRange.x) {
         float morph = smoothstep(morphRange.x, morphRange.y, distance(vsg_Vertex, distanceMorph.viewpoint.xyz));
+        // A mesh that was first drawn a moment ago may still be on its way from its far shape
+        float groupsSince = distanceMorph.viewpoint.w - vsg_FarNormal.w;
+        if (vsg_FarNormal.w > 0.0 && groupsSince < 32.0)
+            morph = mix(morph, 1.0, distanceMorph.eases[int(groupsSince)].x);
         vertex.xyz = mix(vsg_Vertex, vsg_FarVertex.xyz, morph);
-        normal.xyz = mix(vsg_Normal, vsg_FarNormal, morph);
+        normal.xyz = mix(vsg_Normal, vsg_FarNormal.xyz, morph);
 #ifdef VSG_SURFACE_DETAIL
         detailFlattening = mix(vsg_DetailFlattening.x, vsg_DetailFlattening.y, morph);
 #endif

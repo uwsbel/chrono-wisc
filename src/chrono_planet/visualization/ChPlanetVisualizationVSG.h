@@ -35,6 +35,7 @@
 #include "chrono_planet/painters/ChTilePainter.h"
 #include "chrono_planet/visualization/ChGroundDetail.h"
 #include "chrono_planet/visualization/ChTileDrawsVSG.h"
+#include "chrono_planet/visualization/ChTerrainShadowsVSG.h"
 #include "chrono_planet/visualization/ChTileLoaderVSG.h"
 
 namespace chrono {
@@ -44,8 +45,9 @@ namespace planet {
 /// @{
 
 /// VSG plugin that draws the tiles of a quadtree, whose level of detail follows the camera and the window. New tiles are
-/// made ready in the background, a few frames behind the camera, and take the place of the old ones all at once. Settings
-/// may change at any time, which builds the tiles again, unless stated otherwise.
+/// made ready in the background, a few frames behind the camera and a few at a time: where the camera looks first, and
+/// the coarsest first. Each lot takes the place of the tiles it replaces all at once. Settings may change at any time,
+/// which builds the tiles again, unless stated otherwise.
 class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPlugin {
   public:
     /// Draw a quadtree in the frame of a system at the given site, which has the planet laid out as `shape`. From the first
@@ -58,12 +60,18 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     /// Change the look of the ground from place to place. Painters work in the order they were added.
     void AddPainter(std::shared_ptr<const ChTilePainter> painter);
 
+    /// Set how bright the ground is from place to place, in the detail of pixels (default: none, the same everywhere). It
+    /// multiplies the color that the material and the painters give the ground.
+    void SetGroundBrightness(std::shared_ptr<const ChGroundBrightness> brightness);
+
     /// Set what is drawn on the ground below the detail of its mesh (default: fine relief and tones of a regolith). Where a
     /// ChDeformationFilter has the ground pressed down, its relief goes flat. Call before the first frame.
     void SetGroundDetail(const ChGroundDetail& detail) { m_detail = detail; }
 
     /// Fix the Sun in the planet's sky, at a planet-centered direction. The visual system's light then shines from there, and
-    /// the terrain casts shadows on itself. By default the light stays as set in the visual system and terrain casts none.
+    /// the terrain casts shadows on itself, and on what else the system draws within 256 m of where the camera looks (see
+    /// ChTerrainShadowsVSG), if the plugin was attached before the system was initialized. By default the light stays as
+    /// set in the visual system and terrain casts none.
     void SetSunDirection(const ChVector3d& to_sun);
 
     /// Draw tiles as wireframe (default: false).
@@ -71,6 +79,16 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
 
     /// Color the ground by the depth (m) of ruts, with a checkbox for it on the panel (see ChDeformationPainter).
     void SetDeformationColoring(std::shared_ptr<ChDeformationFilter> filter, double range = 0.05);
+
+    /// Hold each frame until the ground of the view before it is loaded (default: false, tiles come when they are ready
+    /// and coarser ones are drawn until then). It is for a camera that passes over ground faster than tiles load, as when
+    /// a clock runs fast: frames then take as long as their tiles do, and none shows ground that is still coarse.
+    void SetWaitForTiles(bool val) { m_wait_for_tiles = val; }
+
+    /// Set how long (s) a tile takes to come in when it is late: when the camera is already nearer than where the tile
+    /// would have taken the place of a coarser one unseen (default: 0.5; 0: at once). It starts in the shape and shading
+    /// of the coarser tile and eases to its own, instead of showing all its detail from one frame to the next.
+    void SetEaseTime(double seconds) { m_ease_time = seconds; }
 
     /// Show a small "Planet terrain" panel (default: true). Call before attaching the plugin.
     void SetShowGui(bool val) { m_show_gui = val; }
@@ -102,11 +120,14 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     ChTilePlacement m_placement;
     std::shared_ptr<ChVisualMaterial> m_material;
     std::vector<std::shared_ptr<const ChTilePainter>> m_painters;
+    std::shared_ptr<const ChGroundBrightness> m_brightness;
     std::shared_ptr<const ChTilePainter> m_deformation_painter;
     bool m_coloring = true;  ///< use the deformation painter, if there is one
     ChGroundDetail m_detail;
     std::optional<ChVector3d> m_to_sun;
     bool m_wireframe = false;
+    bool m_wait_for_tiles = false;
+    double m_ease_time = 0.5;
     bool m_show_gui = true;
     bool m_rebuild = true;  ///< something that is part of the tiles changed since the last load
 
@@ -118,6 +139,7 @@ class CH_PLANET_API ChPlanetVisualizationVSG : public vsg3d::ChVisualSystemVSGPl
     std::future<ChTileLoaderVSG::Change> m_loading;                   ///< valid while tiles are being loaded
     std::optional<Arrival> m_arrival;
     ChTileLoaderVSG m_loader;  ///< has the quadtree from the first frame on
+    std::unique_ptr<ChTerrainShadowsVSG> m_terrain_shadows;  ///< on what is not terrain
 };
 
 /// @} planet_module

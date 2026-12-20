@@ -307,6 +307,11 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     /// Indicate whether or not shadows are enabled.
     bool ShadowsEnabled() const { return m_use_shadows; }
 
+    /// Have what is drawn take shadows from a map of the heights they reach as well, of so many texels a side: those of
+    /// what the shadow maps do not hold, such as terrain (see ChShadowHeightsVSG). The map leaves everything in the light
+    /// until it is set. Shapes bound before this call do not read it, so call before Initialize().
+    vsg::ref_ptr<ChShadowHeightsVSG> EnableShadowHeights(int size);
+
     /// Set light intensity (default: 1).
     /// Directional light intensity is set to 100% of this value, unless shadow are enabled, in which case it is set to
     /// 80%. A value above 1 overexposes the scene: surfaces of a light color turn plain white.
@@ -527,6 +532,7 @@ class CH_VSG_API ChVisualSystemVSG : virtual public ChVisualSystem {
     vsg::ref_ptr<vsg::Options> m_options;  ///< I/O related options for vsg::read/write calls
     vsg::ref_ptr<vsg::Builder> m_vsgBuilder;
     vsg::ref_ptr<ShapeBuilder> m_shapeBuilder;
+    vsg::ref_ptr<ChShadowHeightsVSG> m_shadow_heights;
 
     bool m_capture_image;          ///< export current frame to image file
     std::string m_image_filename;  ///< name of file to export current frame

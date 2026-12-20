@@ -1,5 +1,6 @@
 set(TESTS
     utest_VEH_destructors
+    utest_VEH_scm_elastic_shear
     utest_VEH_tire_contact
 )
 

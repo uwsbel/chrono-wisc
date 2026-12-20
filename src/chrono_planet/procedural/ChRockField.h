@@ -51,10 +51,10 @@ struct CH_PLANET_API ChRockInstance {
     }
 
     /// Height (m) of its origin above the ground, for a shape whose lowest point is `bottom_extent` below its origin and
-    /// whose height is `total_height` once oriented. At least 10 cm are buried, so that no daylight shows under it on
-    /// uneven ground, and never more than half.
+    /// whose height is `total_height` once oriented. At least 3 cm, or a quarter of a rock lower than 12 cm, are buried, so
+    /// that no daylight shows under it where the ground is drawn coarser than it is, and never more than half.
     double GetCenterRise(double bottom_extent, double total_height) const {
-        return bottom_extent - std::min(0.5 * total_height, std::max(0.10, bury_fraction * total_height));
+        return bottom_extent - std::min(0.5 * total_height, std::max(std::min(0.03, 0.25 * total_height), bury_fraction * total_height));
     }
 };
 

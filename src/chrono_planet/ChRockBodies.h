@@ -69,6 +69,10 @@ class CH_PLANET_API ChRockBodies {
 
     size_t GetNumRocks() const { return m_ids.size(); }
 
+    /// Elevation (m) of the origin of a rock of a shape as it sits in a surface: on the lowest ground under it, so that it
+    /// does not hang over a slope, and as deep in it as the rock says.
+    static double GetOriginElevation(const ChPlanetSurface& surface, const ChRockInstance& rock, const ChRockShape& shape);
+
   protected:
     /// Make the body of a rock, which is then added to the system. `shape` is to be scaled by the rock's radius, and `frame`
     /// is where it lies in the site frame.

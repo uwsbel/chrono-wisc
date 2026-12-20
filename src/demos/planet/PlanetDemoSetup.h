@@ -62,4 +62,14 @@ inline double SunElevationAt(const DemoSite& site, double elevation) {
     return std::min(elevation, (90 - std::abs(site.lat) + 1.54) * chrono::CH_DEG_TO_RAD);
 }
 
+/// The planet-centered direction to the Sun, for ChPlanetVisualizationVSG::SetSunDirection, where it stands over a site at an
+/// azimuth from the east toward the north and at SunElevationAt (rad).
+inline chrono::ChVector3d SunDirectionAt(const DemoSite& site, double azimuth, double elevation) {
+    const chrono::planet::ChPlanetBody sky("Sky", 1.0);
+    const chrono::ChVector3d up = sky.ToCartesian(site.lon, site.lat, 0);
+    const chrono::ChVector3d east = Vcross(chrono::VECT_Z, up).GetNormalized(), north = Vcross(up, east);
+    const double height = SunElevationAt(site, elevation);
+    return std::cos(height) * (std::cos(azimuth) * east + std::sin(azimuth) * north) + std::sin(height) * up;
+}
+
 #endif

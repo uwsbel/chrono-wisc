@@ -259,6 +259,7 @@ int main(int argc, char* argv[]) {
     if (use_vis) {
         auto vis_planet = chrono_types::make_shared<ChPlanetVisualizationVSG>(world, site);
         vis_planet->AddPainter(ChMoon::CreateColorPainter());
+        vis_planet->SetSunDirection(SunDirectionAt(place, 1.2, 0.5));
         vis_planet->SetDeformationColoring(ruts, 0.03);
         vis = chrono_types::make_shared<vsg3d::ChVisualSystemVSG>();
         vis->AttachSystem(&sys);
@@ -270,7 +271,6 @@ int main(int argc, char* argv[]) {
         vis->SetCameraVertical(CameraVerticalDir::Z);
         vis->SetLightIntensity(1.0f);
         vis->SetAmbientLightFraction(0.03f);  // no sky, only what the ground throws back
-        vis->SetLightDirection(1.2, 0.5);
         vis->Initialize();
     }
 

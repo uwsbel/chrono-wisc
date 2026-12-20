@@ -62,17 +62,25 @@ int ChRockBodies::Update(const ChVector3d& center, double radius, ChVisualSystem
             if (std::hypot(p.x() - center.x(), p.y() - center.y()) > reach(rock.radius) || !m_ids.insert(rock.id).second)
                 continue;
             const ChRockShape& shape = ChRockShape::Get(rock.shape_index);
-            const ChQuaterniond rot = rock.GetOrientation();
-            double below, height;
-            shape.GetVerticalExtents(rot, below, height);
-            const double elevation = m_surface->GetElevation(rock.lon, rock.lat) + rock.GetCenterRise(below * rock.radius, height * rock.radius);
-            auto body = CreateBody(rock, shape, ChFrame<>(m_site.ToLocal(rock.lon, rock.lat, elevation), rot));
+            const double elevation = GetOriginElevation(*m_surface, rock, shape);
+            auto body = CreateBody(rock, shape, ChFrame<>(m_site.ToLocal(rock.lon, rock.lat, elevation), rock.GetOrientation()));
             m_sys->AddBody(body);
             if (vis)
                 vis->BindItem(body);
         }
     }
     return static_cast<int>(m_ids.size() - before);
+}
+
+double ChRockBodies::GetOriginElevation(const ChPlanetSurface& surface, const ChRockInstance& rock, const ChRockShape& shape) {
+    // Under its middle and half way out to four sides
+    const double dlat = 0.5 * rock.radius / surface.GetBody().GetMetersPerDegree(), dlon = dlat / std::max(std::cos(rock.lat * CH_DEG_TO_RAD), 0.05);
+    double ground = surface.GetElevation(rock.lon, rock.lat);
+    for (int side = 0; side < 4; ++side)
+        ground = std::min(ground, surface.GetElevation(rock.lon + (side == 0) * dlon - (side == 1) * dlon, rock.lat + (side == 2) * dlat - (side == 3) * dlat));
+    double below, height;
+    shape.GetVerticalExtents(rock.GetOrientation(), below, height);
+    return ground + rock.GetCenterRise(below * rock.radius, height * rock.radius);
 }
 
 std::shared_ptr<ChBody> ChRockBodies::CreateBody(const ChRockInstance& rock, const ChRockShape& shape, const ChFrame<>& frame) const {

@@ -40,6 +40,22 @@ ChFrame<> ChTilePlacement::GetFrame(const ChVector3d& viewpoint) const {
     return ChFrame<>(ChVector3d(viewpoint.x(), viewpoint.y(), 0)) * AxesAt(m_site, lon, lat).GetInverse() * m_origin;
 }
 
+void ChTilePlacement::ToLonLat(const ChVector3d& p, double& lon_deg, double& lat_deg) const {
+    if (m_shape == Shape::SITE) {
+        m_site.ToLonLat(p.x(), p.y(), lon_deg, lat_deg);
+        return;
+    }
+    const ChVector3d on_planet = ToPlanet(p);
+    const util::LonLat under = util::lonLatOf(on_planet.x(), on_planet.y(), on_planet.z());
+    lon_deg = under.lon, lat_deg = under.lat;
+}
+
+ChVector3d ChTilePlacement::FromLonLat(double lon_deg, double lat_deg, double elevation) const {
+    if (m_shape == Shape::SITE)
+        return m_site.ToLocal(lon_deg, lat_deg, elevation);
+    return m_origin.TransformPointParentToLocal(util::pointOnSphere(lon_deg, lat_deg, m_site.GetRadius() + elevation));
+}
+
 ChTilePlacement::Vertex ChTilePlacement::Place(const ChTileMesh& tile, const ChTileVertex& vertex, double morph) const {
     auto blend = [morph](float parent, float own) { return parent + (own - parent) * morph; };
     ChVector3d position = tile.center;

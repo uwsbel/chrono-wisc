@@ -145,6 +145,16 @@ class CH_VEHICLE_API SCMTerrain : public ChTerrain {
     /// Enable/disable the creation of soil inflation at the side of the ruts (bulldozing effects).
     void EnableBulldozing(bool mb);
 
+    /// Let the soil shear elastically before it yields, so that it can hold a body at rest (default: false).
+    /// The standard formula aims the full Janosi-Hanamoto shear stress against the present sliding velocity, which
+    /// on a body standing still changes sign with every step, so the body creeps. With this option every node keeps
+    /// an elastic shear displacement e. The shear stress is tau_max * e / K (K the Janosi-Hanamoto parameter) plus
+    /// the soil's damping R times the sliding velocity, and the Janosi-Hanamoto stress is its yield limit: beyond it
+    /// the node slides. A node sheared steadily one way is therefore at that limit and gives the standard stress;
+    /// the difference shows where the sliding stops or turns around.
+    /// Not available with the GPU contact forces, which are skipped when this is on.
+    void EnableElasticShear(bool val);
+
     /// Enable/disable the CPU reference implementation of the GPU ray-cast backend.
     /// Replaces the ray-cast loop with an equivalent mesh-rasterization pass
     /// over ChBody-derived contactables that have a triangle-mesh collision shape, producing the same
@@ -532,6 +542,7 @@ class CH_VEHICLE_API SCMLoader : public ChLoadContainer {
         double sigma_yield;        // along local normal direction
         double kshear;             // along local tangent direction
         double tau;                // along local tangent direction
+        ChVector3d shear;          // elastic shear displacement (absolute frame), used with elastic shear
         bool erosion;              // for bulldozing
         double massremainder;      // for bulldozing
         double step_plastic_flow;  // for bulldozing
@@ -551,6 +562,7 @@ class CH_VEHICLE_API SCMLoader : public ChLoadContainer {
               sigma_yield(0),
               kshear(0),
               tau(0),
+              shear(0, 0, 0),
               erosion(false),
               massremainder(0),
               step_plastic_flow(0) {}
@@ -751,6 +763,7 @@ class CH_VEHICLE_API SCMLoader : public ChLoadContainer {
 
     // Bulldozing effects
     bool m_bulldozing;
+    bool m_elastic_shear;  ///< nodes keep an elastic shear displacement (holds bodies at rest)
     double m_flow_factor;
     double m_erosion_slope;
     int m_erosion_iterations;

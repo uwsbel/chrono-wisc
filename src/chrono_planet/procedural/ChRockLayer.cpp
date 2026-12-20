@@ -17,6 +17,7 @@
 #include <stdexcept>
 
 #include "chrono_planet/core/PlanetMath.h"
+#include "chrono_planet/geometry/ChRockShape.h"
 #include "chrono_planet/procedural/ChRockLayer.h"
 #include "chrono_planet/procedural/FieldGrid.h"
 #include "chrono_planet/procedural/GradientNoise.h"
@@ -46,6 +47,14 @@ double CountPerSquareMeter(double k, double q, double d0, double d1) {
     return sum * step / 3.0;
 }
 
+// The same for a power law N(D) = C D^exponent, where rocks from `smallest` to `largest` (m) cover a share k of the ground.
+double PowerLawCountPerSquareMeter(double k, double exponent, double smallest, double largest, double d0, double d1) {
+    const double e = exponent + 2.0;  // of the area under the rocks larger than D
+    const double area = std::abs(e) < 1e-6 ? std::log(largest / smallest) : (std::pow(largest, e) - std::pow(smallest, e)) / e;
+    const double c = 4.0 * k / (CH_PI * -exponent * area);
+    return c * (std::pow(d0, exponent) - std::pow(d1, exponent));
+}
+
 }  // namespace
 
 struct ChRockLayer::SizeClass {
@@ -54,9 +63,19 @@ struct ChRockLayer::SizeClass {
     std::vector<double> densities;  // probability that a cell holds a rock, for each level of k
 };
 
-ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) : m_params(params), m_radius(body.GetRadius()) {
+ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) : m_params(params), m_radius(body.GetRadius()), m_longest(0.5), m_slabs(0) {
     if (!(params.coverage >= 0 && params.coverage < kMaxCoverage) || !(params.coverage_spread >= 1) || !(params.patch_size > 0))
         throw std::invalid_argument("ChRockLayer: coverage must lie in [0, 0.5), coverage_spread be at least 1 and patch_size positive");
+    if (!(params.exponent <= 0) || !(params.slab_share <= 1) || !(params.min_bury >= 0 && params.min_bury <= params.max_bury && params.max_bury <= 0.5))
+        throw std::invalid_argument("ChRockLayer: exponent must not be positive, slab_share be at most 1, and 0 <= min_bury <= max_bury <= 0.5");
+    for (int slabs = 1; slabs >= 0; --slabs)
+        for (int id = 0; id < ChRockShape::kNumShapes; ++id) {
+            if (ChRockShape::IsSlab(id) == (slabs == 1))
+                m_shapes.push_back(id);
+            if (params.diameter_is_width)
+                m_longest = std::max(m_longest, 1.0 / ChRockShape::Get(id).GetWidth());
+            m_slabs += slabs == 1 && ChRockShape::IsSlab(id);
+        }
     const auto& edges = params.bin_edges_m;
     for (size_t i = 0; i + 1 < edges.size() && params.coverage > 0; ++i) {
         if (!(edges[i] > 0 && edges[i] < edges[i + 1]))
@@ -67,7 +86,9 @@ ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) : m_par
         for (int level = 0; level < levels; ++level) {
             const double factor = levels == 1 ? 1.0 : std::pow(params.coverage_spread, 2.0 * level / (levels - 1) - 1.0);
             const double k = std::min(kMaxCoverage, params.coverage * factor);
-            info.densities.push_back(std::min(1.0, CountPerSquareMeter(k, params.qa + params.qb / k, edges[i], edges[i + 1]) * cell * cell));
+            const double count = params.exponent < 0 ? PowerLawCountPerSquareMeter(k, params.exponent, edges.front(), edges.back(), edges[i], edges[i + 1])
+                                                     : CountPerSquareMeter(k, params.qa + params.qb / k, edges[i], edges[i + 1]);
+            info.densities.push_back(std::min(1.0, count * cell * cell));
         }
         m_classes.push_back(std::move(info));
     }
@@ -76,7 +97,7 @@ ChRockLayer::ChRockLayer(const ChPlanetBody& body, const Params& params) : m_par
 ChRockLayer::~ChRockLayer() = default;
 
 double ChRockLayer::GetMaxRadius() const {
-    return m_classes.empty() ? 0.0 : 0.5 * m_classes.back().max_diameter;
+    return m_classes.empty() ? 0.0 : m_longest * m_classes.back().max_diameter;
 }
 
 // The level of k in a direction, from noise on the sphere.
@@ -100,13 +121,21 @@ bool ChRockLayer::MakeRock(int size_class, int face, int column, int row, ChRock
         return false;
     rock.id = (static_cast<std::uint64_t>(size_class) << 60) ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(gx)) << 30) ^ static_cast<std::uint32_t>(row);
     field::lonLatOfDirection(info.lattice.direction(face, column + random(102), row + random(103)), rock.lon, rock.lat);
-    // Diameters fall off as D^-2 within a class, which is continuous from one to the next
-    rock.radius = static_cast<float>(0.5 / util::lerp(1.0 / info.min_diameter, 1.0 / info.max_diameter, random(104)));
+    rock.shape_index = static_cast<std::uint16_t>(static_cast<float>(random(114)) * 65535.f);
+    if (m_params.slab_share >= 0) {
+        const bool slab = m_slabs > 0 && random(115) < m_params.slab_share;
+        const int first = slab ? 0 : m_slabs, count = slab ? m_slabs : static_cast<int>(m_shapes.size()) - m_slabs;
+        rock.shape_index = static_cast<std::uint16_t>(m_shapes[first + std::min(count - 1, static_cast<int>(random(114) * count))]);
+    }
+    // The number of rocks larger than D falls off as the power law within a class, or else as 1 / D, which makes their
+    // diameters continuous from one class to the next
+    const double e = m_params.exponent < 0 ? m_params.exponent : -1.0;
+    const double diameter = std::pow(util::lerp(std::pow(info.min_diameter, e), std::pow(info.max_diameter, e), random(104)), 1.0 / e);
+    rock.radius = static_cast<float>(diameter * (m_params.diameter_is_width ? 1.0 / ChRockShape::Get(rock.shape_index).GetWidth() : 0.5));
     rock.yaw = static_cast<float>(CH_2PI * random(110));
     rock.tilt = static_cast<float>(kMaxTilt * random(111) * random(111));  // most stand upright
     rock.tilt_azimuth = static_cast<float>(CH_2PI * random(112));
-    rock.bury_fraction = static_cast<float>(0.15 + 0.25 * random(113));
-    rock.shape_index = static_cast<std::uint16_t>(static_cast<float>(random(114)) * 65535.f);
+    rock.bury_fraction = static_cast<float>(util::lerp(m_params.min_bury, m_params.max_bury, random(113)));
     return true;
 }
 
@@ -114,7 +143,7 @@ std::vector<ChRockInstance> ChRockLayer::Query(double min_lon, double min_lat, d
     const field::Cap cap = field::capOfBox(min_lon, min_lat, max_lon, max_lat);
     std::vector<ChRockInstance> rocks;
     for (int c = 0; c < static_cast<int>(m_classes.size()); ++c) {
-        if (0.5 * m_classes[c].max_diameter < min_radius)
+        if (m_longest * m_classes[c].max_diameter < min_radius)
             continue;
         m_classes[c].lattice.forEachCellInCap(cap.center, cap.radius, [&](int face, int column, int row) {
             ChRockInstance rock;
@@ -134,10 +163,10 @@ void ChRockLayer::ApplyGrid(const ChGeoGrid& grid, std::vector<double>& heights)
     const field::Cap cap = field::capOfGrid(grid);
     for (int c = 0; c < static_cast<int>(m_classes.size()); ++c) {
         const SizeClass& info = m_classes[c];
-        const double fade = field::resolutionFade(1.2 * info.max_diameter / m_per_deg / grid.spacing);
+        const double fade = field::resolutionFade(2.4 * m_longest * info.max_diameter / m_per_deg / grid.spacing);
         if (fade <= 0.0)
             continue;  // larger ones may still show
-        info.lattice.forEachCellInCap(cap.center, cap.radius + 1.001 * 0.5 * kMoundRadius * info.max_diameter / m_radius, [&](int face, int column, int row) {
+        info.lattice.forEachCellInCap(cap.center, cap.radius + 1.001 * m_longest * kMoundRadius * info.max_diameter / m_radius, [&](int face, int column, int row) {
             ChRockInstance rock;
             if (!MakeRock(c, face, column, row, rock))
                 return;

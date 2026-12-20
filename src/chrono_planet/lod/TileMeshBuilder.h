@@ -32,7 +32,8 @@ struct TileHeights {
     std::vector<double> own, parent;
 };
 
-// Fill in the mesh of a tile whose place, level and parent are set, under a new id. Heights that are missing are filled in.
+// Fill in the mesh of a tile whose place, level and parent are set. Heights that are missing are filled in. Of the parent,
+// only the place is read, so it may be built at the same time.
 void BuildTileMesh(const ChPlanetSurface& surface, ChTileMesh& tile, TileHeights& heights);
 
 }  // namespace planet

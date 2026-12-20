@@ -190,6 +190,7 @@ class CH_VSG_API ShapeBuilder : public vsg::Inherit<vsg::Object, ShapeBuilder> {
 
     vsg::ref_ptr<vsg::Options> m_options;
     vsg::ref_ptr<vsg::CompileTraversal> m_compileTraversal;
+    vsg::ref_ptr<ChShadowHeightsVSG> m_shadow_heights;  ///< what the shapes made from here on take shadows from, if any
 
     int m_num_divs;
 

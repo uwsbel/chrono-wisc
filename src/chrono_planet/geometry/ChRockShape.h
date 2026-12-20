@@ -41,11 +41,18 @@ class CH_PLANET_API ChRockShape {
     /// One of the module's rounded boulders, angular blocks and slabs. Ids wrap around.
     static const ChRockShape& Get(int id);
 
+    /// Whether a shape is a slab, a plate of layered rock a fifth as thick as it is long, and not a block or a boulder.
+    static bool IsSlab(int id);
+
     /// The mesh to draw, with texture coordinates. All rocks of this shape share it: do not modify it.
     std::shared_ptr<ChTriangleMeshConnected> GetMesh() const { return m_mesh; }
 
     /// Points of the surface, whose convex hull stands for the rock in contact.
     const std::vector<ChVector3d>& GetHullPoints() const { return m_hull; }
+
+    /// The mean of its length and width seen from above as it lies. That is the diameter of a rock counted in a picture, so a
+    /// rock of that diameter D is the shape scaled by D / GetWidth().
+    double GetWidth() const { return m_width; }
 
     /// How far the shape reaches below its origin, and its height from bottom to top, once rotated by `rot`.
     void GetVerticalExtents(const ChQuaterniond& rot, double& below, double& height) const;
@@ -55,6 +62,7 @@ class CH_PLANET_API ChRockShape {
 
     std::vector<ChVector3d> m_hull;
     std::shared_ptr<ChTriangleMeshConnected> m_mesh;
+    double m_width;
 };
 
 /// @} planet_module

@@ -177,6 +177,8 @@ int main(int argc, char* argv[]) {
     if (!desert) {
         ChGroundDetail detail;  // patches of bare soil in the grass
         detail.relief_slope = 0.1;
+        detail.clod_sizes = 0;
+        detail.pit_sizes = 0;
         detail.tone_wavelength = 160;
         detail.tone_octaves = 10;
         detail.tone_variation = 0.14;

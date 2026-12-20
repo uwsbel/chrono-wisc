@@ -1,6 +1,7 @@
 set(TESTS
     utest_PLANET_surface
     utest_PLANET_dem
+    utest_PLANET_cached_sampler
     utest_PLANET_quadtree
     utest_PLANET_extension
 )

@@ -55,12 +55,15 @@ set(Chrono_PLANET_FILES
     ChSiteFrame.h
     ChTilePlacement.h
     ChTilePlacement.cpp
+    core/ParallelFor.h
     core/PlanetMath.h
 )
 source_group("" FILES ${Chrono_PLANET_FILES})
 
 set(Chrono_PLANET_DEM_FILES
     samplers/ChElevationSampler.h
+    samplers/ChCachedSampler.h
+    samplers/ChCachedSampler.cpp
     dem/ChGeoTiffStack.h
     dem/ChGeoTiffStack.cpp
     dem/Projection.h
@@ -114,6 +117,7 @@ source_group("lod" FILES ${Chrono_PLANET_LOD_FILES})
 
 set(Chrono_PLANET_PAINTERS_FILES
     painters/ChTilePainter.h
+    painters/ChGroundBrightness.h
     painters/ChImagePainter.h
     painters/ChImagePainter.cpp
     painters/ChDeformationPainter.h
@@ -190,7 +194,7 @@ install(TARGETS Chrono_planet
         INCLUDES DESTINATION include/chrono_planet)
 
 #-------------------------------------------------------------------------------
-# Add the Chrono_planet_terraingen library: TerrainGen terrains as samplers and rock fields
+# Add the Chrono_planet_terraingen library: TerrainGen terrains as samplers, rock fields and albedo
 #-------------------------------------------------------------------------------
 
 option(CH_PLANET_ENABLE_TERRAINGEN "Build the TerrainGen adapters of Chrono::Planet (needs the terraingen CMake package)" OFF)
@@ -202,6 +206,8 @@ if(CH_PLANET_ENABLE_TERRAINGEN)
   message(STATUS "Add Chrono_planet_terraingen library (TerrainGen ${terraingen_VERSION})")
 
   set(Chrono_PLANET_TERRAINGEN_FILES
+      terraingen/ChTerrainGenAlbedo.h
+      terraingen/ChTerrainGenAlbedo.cpp
       terraingen/ChTerrainGenRocks.h
       terraingen/ChTerrainGenRocks.cpp
       terraingen/ChTerrainGenSampler.h
@@ -275,6 +281,8 @@ if(CH_ENABLE_MODULE_VSG)
       visualization/ChTileLoaderVSG.cpp
       visualization/ChTileNormalsVSG.h
       visualization/ChTileNormalsVSG.cpp
+      visualization/ChTerrainShadowsVSG.h
+      visualization/ChTerrainShadowsVSG.cpp
   )
   source_group("visualization" FILES ${Chrono_PLANET_VSG_FILES})
 

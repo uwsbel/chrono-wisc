@@ -80,7 +80,7 @@ vsg::ref_ptr<vsg::Group> ShapeBuilder::CreatePbrShape(vsg::ref_ptr<vsg::vec3Arra
     // being applied twice (baseColor = vertexColor * baseColorFactor), as in CreateTrimeshPbrMatShape.
     auto colors = vsg::vec4Array::create(vertices->size(), vsg::vec4{1.0f, 1.0f, 1.0f, 1.0f});
     auto scenegraph = vsg::Group::create();
-    auto stategraph = createPbrStateGroup(m_options, material, double_faced, wireframe, wire_width);
+    auto stategraph = createPbrStateGroup(m_options, material, double_faced, wireframe, wire_width, {}, m_shadow_heights);
     transform->subgraphRequiresLocalFrustum = false;
 
     // setup geometry
@@ -403,7 +403,7 @@ vsg::ref_ptr<vsg::Group> ShapeBuilder::CreateTrimeshColShape(std::shared_ptr<ChT
     vid->indexCount = static_cast<uint32_t>(vsg_indices->size());
     vid->instanceCount = 1;
 
-    auto stategraph = createPbrStateGroup(m_options, chronoMat, double_faced, wireframe, wire_width);
+    auto stategraph = createPbrStateGroup(m_options, chronoMat, double_faced, wireframe, wire_width, {}, m_shadow_heights);
     stategraph->addChild(vid);
     transform->addChild(wrapIfTransparent(stategraph, chronoMat));
 
@@ -484,7 +484,7 @@ vsg::ref_ptr<vsg::Group> ShapeBuilder::CreateTrimeshColAvgShape(std::shared_ptr<
     vid->indexCount = static_cast<uint32_t>(vsg_indices->size());
     vid->instanceCount = 1;
 
-    auto stategraph = createPbrStateGroup(m_options, chronoMat, double_faced, wireframe, wire_width);
+    auto stategraph = createPbrStateGroup(m_options, chronoMat, double_faced, wireframe, wire_width, {}, m_shadow_heights);
     stategraph->addChild(vid);
     transform->addChild(wrapIfTransparent(stategraph, chronoMat));
 
@@ -501,7 +501,7 @@ vsg::ref_ptr<vsg::StateGroup> ShapeBuilder::CreatePbrState(std::shared_ptr<ChVis
                                                            bool wireframe,
                                                            float wire_width,
                                                            const ChGroundShadingVSG& ground) {
-    return createPbrStateGroup(m_options, material, double_faced, wireframe, wire_width, ground);
+    return createPbrStateGroup(m_options, material, double_faced, wireframe, wire_width, ground, m_shadow_heights);
 }
 
 vsg::ref_ptr<vsg::Group> ShapeBuilder::CreateTrimeshPbrMatShape(std::shared_ptr<ChTriangleMeshConnected> mesh,
@@ -612,7 +612,7 @@ vsg::ref_ptr<vsg::Group> ShapeBuilder::CreateTrimeshPbrMatShape(std::shared_ptr<
         vid->indexCount = static_cast<uint32_t>(vsg_indices->size());
         vid->instanceCount = 1;
 
-        auto stategraph = createPbrStateGroup(m_options, chronoMat, double_faced, wireframe, wire_width);
+        auto stategraph = createPbrStateGroup(m_options, chronoMat, double_faced, wireframe, wire_width, {}, m_shadow_heights);
         stategraph->addChild(vid);
         transform->addChild(wrapIfTransparent(stategraph, chronoMat));
     }

@@ -19,6 +19,7 @@
 #include "chrono/core/ChTypes.h"
 
 #include "chrono_planet/ChPlanetSurface.h"
+#include "chrono_planet/core/ParallelFor.h"
 #include "chrono_planet/core/PlanetMath.h"
 #include "chrono_planet/filters/ChDynamicFilter.h"
 
@@ -76,15 +77,15 @@ void ChPlanetSurface::EvaluateInBlocks(const ChGeoGrid& grid, std::vector<double
             std::copy_n(&values[static_cast<size_t>(j) * nx], nx, &heights[static_cast<size_t>(j0 + j) * grid.nx + i0]);
     };
     const int num_bands = (grid.ny + rows - 1) / rows;
-#pragma omp parallel for schedule(dynamic) if (sparse || grid.GetNumSamples() >= kMinParallelSamples)
-    for (int band = 0; band < num_bands; ++band) {
+    auto evaluate_band = [&](int band) {
         const int j0 = band * rows, ny = std::min(rows, grid.ny - j0);
         for (int i = 0, nx; i < grid.nx; i += nx) {
             const double to_dateline = 180.0 - util::wrapLongitude(whole.GetLon(i));
             nx = sparse ? 1 : static_cast<int>(std::clamp(std::ceil(to_dateline / grid.step_lon), 1.0, double(grid.nx - i)));
             evaluate_block(i, j0, nx, ny);
         }
-    }
+    };
+    ParallelFor(num_bands, evaluate_band, sparse || grid.GetNumSamples() >= kMinParallelSamples);
 }
 
 void ChPlanetSurface::SampleData(const ChGeoGrid& grid, std::vector<double>& heights) const {

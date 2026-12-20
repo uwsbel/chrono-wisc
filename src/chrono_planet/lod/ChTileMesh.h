@@ -51,12 +51,12 @@ struct CH_PLANET_API ChTileMesh {
         float parent;  ///< in its parent's
     };
 
-    std::uint64_t id = 0;                ///< unique, in build order; a rebuilt tile gets a new id
+    std::uint64_t id = 0;                ///< unique, in build order; a tile rebuilt or brought back gets a new id
     int level = 0;                       ///< quadtree level (zoom)
     double west = 0, south = 0;          ///< longitude and latitude of the tile's southwest corner (degrees)
     double width = 0, height = 0;        ///< extent in longitude and latitude (degrees)
     const ChTileMesh* parent = nullptr;  ///< the tile this one was split from, null for a root tile
-    bool from_split = false;             ///< built when its parent split, not for a change
+    bool from_split = false;             ///< there since its parent split, not built again for a change
 
     std::vector<ChTileVertex> vertices;  ///< the grid by rows from the south, each from the west, then the skirts
     std::vector<Change> changes;         ///< one per vertex, or empty if there are none

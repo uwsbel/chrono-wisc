@@ -67,7 +67,14 @@ std::shared_ptr<ChPlanetSurface> ChMoon::CreateSurface(const std::vector<ChGeoTi
 }
 
 std::shared_ptr<ChImagePainter> ChMoon::CreateColorPainter() {
-    return chrono_types::make_shared<ChImagePainter>(DataFile("lroc_color.jpg"), ChGeoRegion{-180, -90, 180, 90});
+    auto painter = chrono_types::make_shared<ChImagePainter>(DataFile("lroc_color.jpg"), ChGeoRegion{-180, -90, 180, 90});
+    SetRegolithScattering(*painter->GetMaterial());
+    return painter;
+}
+
+void ChMoon::SetRegolithScattering(ChVisualMaterial& material) {
+    material.SetBSDF(BSDFType::HAPKE);
+    material.SetHapkeParameters(0.32357f, 0.23955f, 0.30452f, 1.80238f, 0.07145f, 0.3f, static_cast<float>(23.4 * CH_DEG_TO_RAD));
 }
 
 // From NASA's CGI Moon Kit (https://svs.gsfc.nasa.gov/4720): half meters above -10 km.
@@ -133,7 +140,22 @@ ChCraterLayer::Params ChMoon::CraterParams() {
 
 ChRockLayer::Params ChMoon::RockParams() {
     ChRockLayer::Params p;
-    p.coverage = 0.02;
+    // Counts at the Surveyor sites are power laws up to a meter or so (Shoemaker and Morris, in Surveyor Program Results,
+    // NASA SP-184, 1969; for rocks under 2 m in NASA's SLS-SPEC-159 I, 3.4.1.4). To 100 m2 there are, with D in m, from
+    // 0.014 D^-2.65 rocks larger than D at Surveyor 5 to 0.234 D^-2.11 at Surveyor 1, on the maria. Here 0.07 D^-2.5, close
+    // to Surveyor 3's and 6's and to Chang'e 3's, which puts 0.9% of the ground under rocks, in patches with a third to
+    // three times that, as far apart as the sites are. That patches are 200 m wide has no source: rocks lie about the
+    // craters that dug them up, which this layer does not know.
+    p.coverage = 0.009;
+    p.exponent = -2.5;
+    p.bin_edges_m = {0.0625, 0.125, 0.25, 0.5, 1.0, 2.0};
+    p.coverage_spread = 3.0;
+    p.diameter_is_width = true;
+    // Rocks stand 0.6 of their diameter high, with axes of 1, 0.8 and 0.54, and hardly sink into the regolith (Demidov and
+    // Basilevsky, Solar System Research 48, 2014): few are slabs
+    p.slab_share = 0.1;
+    p.min_bury = 0.05;
+    p.max_bury = 0.25;
     return p;
 }
 

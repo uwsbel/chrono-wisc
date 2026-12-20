@@ -106,10 +106,10 @@ std::size_t PlanetSCMTerrain::PublishDeformation() {
     return m_deformation->SetNodes(changes);
 }
 
-void PlanetSCMTerrain::Initialize(const Params& params, const std::vector<Wheel>& wheels) {
-    if (wheels.empty())
+void PlanetSCMTerrain::Initialize(const Params& params, const std::vector<Wheel>& wheels, const std::vector<Footprint>& footprints) {
+    if (wheels.empty() && footprints.empty())
         throw std::invalid_argument(
-            "PlanetSCMTerrain::Initialize: no wheels; SCM would ray-cast the AABB of every collision shape.");
+            "PlanetSCMTerrain::Initialize: no wheels or footprints; SCM would ray-cast the AABB of every collision shape.");
 
     m_params = params;
 
@@ -120,6 +120,7 @@ void PlanetSCMTerrain::Initialize(const Params& params, const std::vector<Wheel>
         EnableBulldozing(true);
         SetBulldozingParameters(m_params.erosion_angle);
     }
+    EnableElasticShear(m_params.elastic_shear);
 
     // Active domains are registered before Initialize. The box is in the wheel's reference frame with full
     // dimensions: the wheel spins about its local y, so x and z span the diameter and y the width.
@@ -128,6 +129,8 @@ void PlanetSCMTerrain::Initialize(const Params& params, const std::vector<Wheel>
         const double b = w.width + 2.0 * m_params.domain_pad;
         AddActiveDomain(w.body, ChVector3d(0, 0, 0), ChVector3d(d, b, d));
     }
+    for (const auto& f : footprints)
+        AddActiveDomain(f.body, f.center, f.size + ChVector3d(2.0 * m_params.domain_pad));
 
     SCMTerrain::Initialize(m_functor, m_params.delta);
 }
@@ -146,6 +149,7 @@ void PlanetSCMTerrain::SetSoil(const Params& params) {
     EnableBulldozing(m_params.bulldozing);
     if (m_params.bulldozing)
         SetBulldozingParameters(m_params.erosion_angle);
+    EnableElasticShear(m_params.elastic_shear);
 }
 
 double PlanetSCMTerrain::GetContactForce(const std::shared_ptr<ChBody>& body) const {

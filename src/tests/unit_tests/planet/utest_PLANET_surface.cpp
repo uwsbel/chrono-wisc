@@ -14,6 +14,7 @@
 //
 // =============================================================================
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -164,7 +165,9 @@ TEST(PlanetSurface, SphereLatticeFindsEveryCellOfACap) {
 
 // Rocks are as many to the square meter at every latitude, and a query split in four gives each of them once.
 TEST(PlanetSurface, RocksAreEquallyDenseAndGivenOnce) {
-    const ChRockLayer layer(Ball(), ChMoon::RockParams());
+    ChRockLayer::Params params = ChMoon::RockParams();
+    params.coverage_spread = 1;
+    const ChRockLayer layer(Ball(), params);
     const double side_lat = 150.0 / Ball().GetMetersPerDegree();
     std::vector<double> counts;
     double mean = 0;
@@ -205,6 +208,48 @@ TEST(PlanetSurface, RockCoverageIsPatchy) {
     ChRockLayer::Params wrong = ChMoon::RockParams();
     wrong.coverage_spread = 0.5;
     EXPECT_THROW(ChRockLayer(Ball(), wrong), std::invalid_argument);
+}
+
+// With an exponent there are C D^exponent rocks of diameter D or larger, a diameter being what shows of a rock from above,
+// and they cover the share of the ground that was asked for.
+TEST(PlanetSurface, RockSizesFollowThePowerLaw) {
+    ChRockLayer::Params params;
+    params.coverage = 0.01;
+    params.exponent = -2.5;
+    params.bin_edges_m = {0.0625, 0.125, 0.25, 0.5, 1.0, 2.0};
+    params.diameter_is_width = true;
+    params.slab_share = 0.1;
+    params.min_bury = 0.05;
+    params.max_bury = 0.25;
+    const ChRockLayer layer(Ball(), params);
+    const double half = 150.0 / Ball().GetMetersPerDegree(), area = 300.0 * 300.0;
+    const auto rocks = layer.Query(20 - half, 10 - half / std::cos(10 * CH_DEG_TO_RAD), 20 + half, 10 + half / std::cos(10 * CH_DEG_TO_RAD), 0.0);
+
+    // C from the area under rocks of 6.25 cm to 2 m: the integral of pi / 4 D^2 dN
+    const double c = 0.01 * 4 * 0.5 / (CH_PI * 2.5 * (std::pow(0.0625, -0.5) - std::pow(2.0, -0.5)));
+    double covered = 0, slabs = 0;
+    std::vector<double> diameters;
+    for (const ChRockInstance& rock : rocks) {
+        const ChRockShape& shape = ChRockShape::Get(rock.shape_index);
+        diameters.push_back(rock.radius * shape.GetWidth());
+        covered += CH_PI / 4 * diameters.back() * diameters.back() / area;
+        slabs += ChRockShape::IsSlab(rock.shape_index) / static_cast<double>(rocks.size());
+        EXPECT_GE(diameters.back(), 0.0625 * 0.999);
+        EXPECT_LE(diameters.back(), 2.0 * 1.001);
+        EXPECT_GE(rock.bury_fraction, 0.05f);
+        EXPECT_LE(rock.bury_fraction, 0.25f);
+        EXPECT_LE(rock.radius, layer.GetMaxRadius());
+    }
+    for (double d : {0.0625, 0.1, 0.25, 0.5}) {
+        const double expected = c * (std::pow(d, -2.5) - std::pow(2.0, -2.5)) * area;
+        const double found = static_cast<double>(std::count_if(diameters.begin(), diameters.end(), [d](double v) { return v >= d; }));
+        EXPECT_NEAR(found, expected, 4.0 * std::sqrt(expected) + 0.03 * expected) << "of " << d << " m or more";
+    }
+    EXPECT_NEAR(covered, 0.01, 0.002);
+    EXPECT_NEAR(slabs, 0.1, 0.01);
+
+    params.exponent = 1;
+    EXPECT_THROW(ChRockLayer(Ball(), params), std::invalid_argument);
 }
 
 // Each rock shape has unit radius, so that a rock's radius is its scale, and its extents are those of its mesh.

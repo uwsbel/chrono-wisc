@@ -81,7 +81,7 @@ class CH_VEHICLE_API PlanetSCMHeightFunctor : public SCMTerrain::HeightFunctor {
 /// SCM terrain whose undeformed surface is a ChPlanetSurface in a site frame.
 /// The SCM reference frame is the site ENU frame, so grid coordinates are site meters and the
 /// terrain never needs re-centering; ruts persist for the whole run. Only the registered wheels
-/// interact with the soil, so there is no collision mesh for anything else to rest on.
+/// and footprints interact with the soil, so there is no collision mesh for anything else to rest on.
 class CH_VEHICLE_API PlanetSCMTerrain : public SCMTerrain {
   public:
     /// Grid and soil settings.
@@ -100,6 +100,8 @@ class CH_VEHICLE_API PlanetSCMTerrain : public SCMTerrain {
         bool bulldozing = false;      ///< enable bulldozing (soil displacement)
         double erosion_angle = 40.0;  ///< bulldozing erosion angle (deg)
 
+        bool elastic_shear = false;  ///< soil can hold a body at rest (SCMTerrain::EnableElasticShear)
+
         double domain_pad = 0.10;   ///< margin added to each wheel's active domain box (m)
         double test_height = 0.10;  ///< SCM ray test height above the undeformed surface (m)
 
@@ -110,6 +112,13 @@ class CH_VEHICLE_API PlanetSCMTerrain : public SCMTerrain {
         std::shared_ptr<ChBody> body;  ///< wheel body, spinning about its local y axis
         double radius;                 ///< wheel radius (m)
         double width;                  ///< wheel width (m)
+    };
+
+    /// A body that is not a wheel whose footprint SCM samples, such as the pad of a lander's leg.
+    struct Footprint {
+        std::shared_ptr<ChBody> body;  ///< the body, whose collision shapes press on the soil
+        ChVector3d center;             ///< middle of the box around those shapes, in the body's reference frame (m)
+        ChVector3d size;               ///< full dimensions of that box (m)
     };
 
     /// Deformation summary over every node SCM has touched.
@@ -127,9 +136,9 @@ class CH_VEHICLE_API PlanetSCMTerrain : public SCMTerrain {
                      const planet::ChSiteFrame& site);
     ~PlanetSCMTerrain();
 
-    /// Initialize SCM with the given settings and wheel active domains.
-    /// Throws std::invalid_argument if no wheels are given.
-    void Initialize(const Params& params, const std::vector<Wheel>& wheels);
+    /// Initialize SCM with the given settings and the active domains of the wheels and footprints.
+    /// Throws std::invalid_argument if neither wheels nor footprints are given.
+    void Initialize(const Params& params, const std::vector<Wheel>& wheels, const std::vector<Footprint>& footprints = {});
 
     /// Re-apply the soil parameters to the live terrain (grid settings are fixed).
     void SetSoil(const Params& params);

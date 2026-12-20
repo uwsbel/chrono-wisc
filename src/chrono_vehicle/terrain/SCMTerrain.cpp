@@ -195,6 +195,10 @@ void SCMTerrain::SetSoilParameters(double Bekker_Kphi,    // Kphi, frictional mo
 }
 
 // Enable/disable bulldozing effect.
+void SCMTerrain::EnableElasticShear(bool val) {
+    m_loader->m_elastic_shear = val;
+}
+
 void SCMTerrain::EnableBulldozing(bool val) {
     m_loader->m_bulldozing = val;
 }
@@ -472,6 +476,7 @@ SCMLoader::SCMLoader(ChSystem* system, bool visualization_mesh) : m_soil_fun(nul
 
     // Bulldozing effects
     m_bulldozing = false;
+    m_elastic_shear = false;
     m_flow_factor = 1.2;
     m_erosion_slope = std::tan(40.0 * CH_DEG_TO_RAD);
     m_erosion_iterations = 3;
@@ -1723,7 +1728,7 @@ void SCMLoader::ComputeInternalForces() {
 
 #ifdef CHRONO_HAS_SCM_GPU
     bool scm_used_gpu = false;
-    if (m_scm_gpu_config.enabled && !m_soil_fun && hits.size() >= m_scm_gpu_config.min_hits) {
+    if (m_scm_gpu_config.enabled && !m_soil_fun && !m_elastic_shear && hits.size() >= m_scm_gpu_config.min_hits) {
         std::vector<double> patch_oob(contact_patches.size());
         for (size_t ip = 0; ip < contact_patches.size(); ++ip)
             patch_oob[ip] = contact_patches[ip].oob;
@@ -1796,6 +1801,13 @@ void SCMLoader::ComputeInternalForces() {
             // Accumulate shear for Janosi-Hanamoto (along local tangent direction)
             nr.kshear += Vdot(speed_abs, -T) * GetSystem()->GetStep();
 
+            // With elastic shear, the node also follows the sliding with a displacement vector in the tangent plane.
+            const ChVector3d Vt = speed_abs - Vn * N;
+            if (m_elastic_shear) {
+                nr.shear += Vt * GetSystem()->GetStep();
+                nr.shear -= Vdot(nr.shear, N) * N;
+            }
+
             // Plastic correction (along local normal direction)
             if (nr.sigma > nr.sigma_yield) {
                 // Bekker formula
@@ -1820,6 +1832,24 @@ void SCMLoader::ComputeInternalForces() {
             // Janosi-Hanamoto (along local tangent direction)
             nr.tau = tau_max * (1.0 - std::exp(-(nr.kshear / Janosi_shear)));
 
+            // With elastic shear, that stress is the yield limit. Below it the stress is tau_max / Janosi_shear times
+            // the elastic shear displacement plus damping_R times the sliding velocity; `mobilized` is its share of
+            // the limit and T its direction. In displacement terms the limit is Janosi_shear times the bracket above.
+            double mobilized = 1;
+            if (m_elastic_shear) {
+                const double limit = Janosi_shear * (1.0 - std::exp(-(nr.kshear / Janosi_shear)));
+                const double length = nr.shear.Length();
+                if (length > limit)
+                    nr.shear *= limit / length;  // the node slides
+                ChVector3d stress = nr.shear;    // (as a displacement)
+                if (tau_max > 0)
+                    stress += (damping_R * Janosi_shear / tau_max) * Vt;
+                const double stress_length = stress.Length();
+                mobilized = limit > 0 ? std::min(1.0, stress_length / limit) : 0.0;
+                T = stress_length > 0 ? -stress / stress_length : VNULL;
+                nr.tau *= mobilized;
+            }
+
             // Calculate normal and tangential forces (in local node directions).
             // If specified, combine properties for soil-contactable interaction and soil-soil interaction.
             ChVector3d Fn = N * m_area * nr.sigma;
@@ -1830,7 +1860,7 @@ void SCMLoader::ComputeInternalForces() {
             if (auto cprops = contactable->GetUserData<vehicle::SCMContactableData>()) {
                 // Use weighted sum of soil-contactable and soil-soil parameters
                 double c_tau_max = cprops->Mohr_cohesion + nr.sigma * cprops->Mohr_mu;
-                double c_tau = c_tau_max * (1.0 - std::exp(-(nr.kshear / cprops->Janosi_shear)));
+                double c_tau = mobilized * c_tau_max * (1.0 - std::exp(-(nr.kshear / cprops->Janosi_shear)));
                 double ratio = cprops->area_ratio;
                 Ft = T * m_area * ((1 - ratio) * nr.tau + ratio * c_tau);
             } else {

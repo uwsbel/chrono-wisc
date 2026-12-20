@@ -13,7 +13,6 @@
 // =============================================================================
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 
 #include "chrono_planet/core/PlanetMath.h"
@@ -115,9 +114,6 @@ ChTileVertex MakeVertex(const ChVector2d& uv, const Sample& own, const Sample& p
 }  // namespace
 
 void BuildTileMesh(const ChPlanetSurface& surface, ChTileMesh& tile, TileHeights& heights) {
-    static std::atomic<std::uint64_t> last_id{0};
-    tile.id = ++last_id;
-
     const int divisions = ChPlanetSurface::GetTileDivisions(tile.level), side = divisions + 1;
     const std::vector<Sample> own = SampledTile(surface, tile, divisions, divisions, heights.own).GetSamples();
 

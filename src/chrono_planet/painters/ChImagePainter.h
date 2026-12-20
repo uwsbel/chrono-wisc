@@ -37,6 +37,9 @@ class CH_PLANET_API ChImagePainter : public ChTilePainter {
     /// Throws std::runtime_error if there is no such file.
     ChImagePainter(const std::string& file, const ChGeoRegion& region);
 
+    /// The material that carries the image, to change how it takes the light. Do so before the first tile is drawn.
+    std::shared_ptr<ChVisualMaterial> GetMaterial() const { return m_material; }
+
     virtual void Paint(const ChTileMesh& tile, ChTileLook& look) const override;
 
   private:

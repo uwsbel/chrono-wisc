@@ -64,6 +64,8 @@ set(CE_VSG_UTILS_FILES
     utils/ChDataUtilsVSG.h
     utils/ChShaderUtilsVSG.cpp
     utils/ChShaderUtilsVSG.h
+    utils/ChShadowHeightsVSG.cpp
+    utils/ChShadowHeightsVSG.h
     utils/ChShapeBuilderVSG.cpp
     utils/ChShapeBuilderVSG.h
 )
@@ -74,6 +76,8 @@ set(CE_VSG_IMPL_FILES
     impl/BaseGuiComponents.h
     impl/BaseEventHandlers.cpp
     impl/BaseEventHandlers.h
+    impl/ShadowState.cpp
+    impl/ShadowState.h
     impl/VSGnodes.cpp
     impl/VSGnodes.h
     impl/VSGvisitors.h

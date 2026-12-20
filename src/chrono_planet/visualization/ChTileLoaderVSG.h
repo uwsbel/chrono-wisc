@@ -48,6 +48,7 @@ class CH_PLANET_API ChTileLoaderVSG {
         std::shared_ptr<ChVisualMaterial> material;
         std::vector<std::shared_ptr<const ChTilePainter>> painters;  ///< what changes its look, in order
         std::optional<ChVector3d> to_sun;                            ///< planet-centered, for the shadows terrain casts; none without
+        std::shared_ptr<const ChGroundBrightness> brightness;        ///< how bright the ground is from place to place, if not the same
     };
 
     /// Where the tiles are seen from, planet-centered (see ChPlanetQuadtree::SetViewport and SetViewCone).
@@ -65,6 +66,7 @@ class CH_PLANET_API ChTileLoaderVSG {
         std::vector<std::uint64_t> dropped;  ///< else these do, by ChTileMesh::id
         std::vector<std::uint64_t> added;
         std::vector<ChTileDrawsVSG::Geometry> geometry;  ///< of those added
+        unsigned int ease_group = 0;                     ///< of those added in place of a coarser tile, if any (see ChTileDrawsVSG)
         std::vector<ChMorphRange> morph_ranges;          ///< of each level
         double lowest = 0, highest = 0;                  ///< elevations among all the tiles
     };
@@ -74,12 +76,14 @@ class CH_PLANET_API ChTileLoaderVSG {
     /// Build every tile anew, from the next load on. Not while it loads.
     void Reset(const Settings& settings);
 
-    /// Load the tiles for a view.
-    std::future<Change> Start(const View& view);
+    /// Load the tiles for a view: all that it wants, or as many as split in about a tenth of a second (see
+    /// ChPlanetQuadtree::Update), so that the next load soon follows, for where the camera is by then.
+    std::future<Change> Start(const View& view, bool all);
 
   private:
-    Change Load(const View& view);
-    ChTileDrawsVSG::Geometry Build(const ChTileMesh& tile, const ChTileNormalsVSG::Map& normals) const;
+    Change Load(const View& view, bool all);
+    int GetMaxSplits(bool all) const;
+    ChTileDrawsVSG::Geometry Build(const ChTileMesh& tile, const ChTileNormalsVSG::Map& normals, unsigned int ease_group) const;
 
     std::shared_ptr<ChPlanetQuadtree> m_quadtree;
     ChTilePlacement m_placement;
@@ -88,8 +92,12 @@ class CH_PLANET_API ChTileLoaderVSG {
     bool m_reset = true;                    ///< the tiles loaded so far are no longer good
     unsigned long long m_mesh_version = 0;  ///< of the quadtree, at the last load
     double m_lowest = 0, m_highest = 0;
-    /// Tiles loaded so far, by mesh id, with the normal maps that they keep for the next tiles in their place.
-    std::unordered_map<std::uint64_t, std::shared_ptr<const ChTileNormalsVSG::Map>> m_tiles;
+    double m_tile_time = 0;  ///< what a tile with a new map took to load in the last loads (s); 0: not known yet
+    /// Normal maps by the id of their tiles' meshes.
+    using Maps = std::unordered_map<std::uint64_t, std::shared_ptr<const ChTileNormalsVSG::Map>>;
+    Maps m_tiles;  ///< of the tiles loaded so far, which keep them for the next tiles in their place
+    Maps m_kept;   ///< of the tiles that the quadtree keeps since they merged, for when they are drawn again
+    unsigned int m_num_ease_groups = 0;
     BackgroundThread m_thread;  ///< last, so that it ends before the rest goes
 };
 

@@ -27,6 +27,7 @@
 #include "chrono_vsg/ChVisualSystemVSG.h"
 #include "chrono_vsg/impl/BaseGuiComponents.h"
 #include "chrono_vsg/impl/BaseEventHandlers.h"
+#include "chrono_vsg/impl/ShadowState.h"
 #include "chrono_vsg/impl/VSGnodes.h"
 #include "chrono_vsg/impl/VSGvisitors.h"
 
@@ -118,6 +119,7 @@ class EventHandlerWrapper : public vsg::Inherit<vsg::Visitor, EventHandlerWrappe
     void apply(vsg::ButtonPressEvent& buttonPress) override { m_component->process(buttonPress); }
     void apply(vsg::ButtonReleaseEvent& buttonRelease) override { m_component->process(buttonRelease); }
     void apply(vsg::MoveEvent& moveEvent) override { m_component->process(moveEvent); }
+    void apply(vsg::ScrollWheelEvent& scrollWheel) override { m_component->process(scrollWheel); }
     void apply(vsg::TouchEvent& touchEvent) override { m_component->process(touchEvent); }
     void apply(vsg::FocusInEvent& focusIn) override { m_component->process(focusIn); }
     void apply(vsg::FocusOutEvent& focusOut) override { m_component->process(focusOut); }
@@ -698,6 +700,12 @@ void ChVisualSystemVSG::CompileNode(vsg::ref_ptr<vsg::Node> node) {
         vsg::updateViewer(*m_viewer, result);
 }
 
+vsg::ref_ptr<ChShadowHeightsVSG> ChVisualSystemVSG::EnableShadowHeights(int size) {
+    m_shadow_heights = ChShadowHeightsVSG::create(size);
+    m_shapeBuilder->m_shadow_heights = m_shadow_heights;
+    return m_shadow_heights;
+}
+
 void ChVisualSystemVSG::SetLightIntensity(float intensity) {
     m_light_intensity = std::max(intensity, 0.0f);
 }
@@ -847,6 +855,11 @@ void ChVisualSystemVSG::Initialize() {
         return;
     }
 
+    // What is nearer the light than the ground in view casts a shadow on it only with depth clamping (see ShadowState)
+    const bool clamp_shadow_depth = m_window->getOrCreatePhysicalDevice()->getFeatures().depthClamp == VK_TRUE;
+    if (clamp_shadow_depth)
+        windowTraits->deviceFeatures->get().depthClamp = VK_TRUE;
+
     ////auto& limits = m_window->getOrCreatePhysicalDevice()->getProperties().limits;  // VkPhysicalDeviceLimits
     const auto& prop = m_window->getOrCreatePhysicalDevice()->getProperties();
 
@@ -897,12 +910,19 @@ void ChVisualSystemVSG::Initialize() {
 
     m_renderGraph = vsg::createRenderGraphForView(m_window, m_vsg_camera, m_scene, VK_SUBPASS_CONTENTS_INLINE, false);
 
-    // The shadow maps share out the distance drawn between them: without a limit they would coarsen as it grows
-    const double max_shadow_distance = 500.0;
+    // The shadow maps share out the distance drawn between them: without a limit they would coarsen as it grows. Each
+    // takes a share of the limit and one of its logarithm. Mostly the second, which gives the maps near the camera, where
+    // a texel of them is seen largest, the least ground to cover
+    const double max_shadow_distance = 1000.0;
+    const double logarithmic_share = 0.9;
     for (auto& child : m_renderGraph->children) {
         auto view = child.cast<vsg::View>();
-        if (view && view->viewDependentState)
-            view->viewDependentState->maxShadowDistance = max_shadow_distance;
+        if (!view || !view->viewDependentState)
+            continue;
+        if (clamp_shadow_depth)
+            view->viewDependentState = ShadowState::create(view.get());
+        view->viewDependentState->maxShadowDistance = max_shadow_distance;
+        view->viewDependentState->lambda = logarithmic_share;
     }
 
     // extend for separate render and compute graphs
@@ -1076,6 +1096,9 @@ void ChVisualSystemVSG::Render() {
     m_viewer->handleEvents();
 
     m_viewer->update();
+
+    if (m_shadow_heights)
+        m_shadow_heights->SetView(m_lookAt->transform());
 
     // Dynamic data transfer CPU->GPU for COM symbol size and body labels
     // Only update if COM symbols are actually visible to avoid unnecessary cpu to gpu data transfers

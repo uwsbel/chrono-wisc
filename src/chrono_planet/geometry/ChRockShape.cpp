@@ -186,6 +186,25 @@ ChRockShape::ChRockShape(int id) {
     const std::vector<ChVector3d> points = ShapePoints(sphere.points, id);
     m_mesh = MakeMesh(points, sphere.faces);
     m_hull.assign(points.begin(), points.begin() + kHullPoints);
+
+    // Its longest and shortest extent across, over the directions of the compass
+    double longest = 0, shortest = 2;
+    constexpr int kDirections = 36;
+    for (int k = 0; k < kDirections; ++k) {
+        const double c = std::cos(k * CH_PI / kDirections), s = std::sin(k * CH_PI / kDirections);
+        double low = 1, high = -1;
+        for (const ChVector3d& point : points) {
+            low = std::min(low, point.x() * c + point.y() * s);
+            high = std::max(high, point.x() * c + point.y() * s);
+        }
+        longest = std::max(longest, high - low);
+        shortest = std::min(shortest, high - low);
+    }
+    m_width = 0.5 * (longest + shortest);
+}
+
+bool ChRockShape::IsSlab(int id) {
+    return kKinds[((id % kNumShapes) + kNumShapes) % kNumShapes]->flat;
 }
 
 const ChRockShape& ChRockShape::Get(int id) {
